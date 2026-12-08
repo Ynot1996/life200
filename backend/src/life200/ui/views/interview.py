@@ -2,7 +2,7 @@
 
 from collections.abc import Callable
 from dataclasses import dataclass, field
-from datetime import date, time
+from html import escape
 from typing import Any
 
 import streamlit as st
@@ -42,12 +42,18 @@ from life200.services.tailor import TailorError, model_choices, writer_from_sett
 from life200.ui.common import session, user_id
 
 AUTO = "Automatic (fastest free model)"
-NEW = "+ New category"
+SEARCH_FROM = 6  # fewer questions than this are quicker to read than to search
 LIKELY = "Likely for this job"
 
 st.title("Interview prep")
 # Long questions wrap; buttons centre wrapped lines unless told otherwise.
-st.html('<style>[class*="st-key-t_"] button * { text-align: left; }</style>')
+st.html(
+    """<style>
+    [class*="st-key-t_"] button * { text-align: left; }
+    [class*="st-key-menu_"] button div[aria-hidden="true"] { display: none; }
+    .answer { white-space: pre-wrap; line-height: 1.65; max-width: 52rem; }
+    </style>"""
+)
 
 settings = get_settings()
 with session() as s:
@@ -60,39 +66,6 @@ for _key, _value in st.session_state.pop("_next", {}).items():
 
 if "_flash" in st.session_state:
     st.toast(st.session_state.pop("_flash"), icon=":material/check:")
-
-with st.expander("How this works", icon=":material/help:", expanded=False):
-    st.markdown(
-        "1. **Common questions**: prepare answers once for questions almost every interview "
-        "asks.\n"
-        "2. **My interviews**: add each interview (company, role), then its rounds.\n"
-        "3. In a round, **Practice** the questions you pick or the AI suggests. Your saved "
-        "answers come along.\n"
-        "4. Open a question to write your answer, or **Write with AI** (choose length, give "
-        "instructions). Each AI answer is kept as a **version**: pick the best and press "
-        "**Use as my answer**.\n"
-        "5. After the round, note the **Real questions asked** to track and improve.\n\n"
-        "AI uses only your profile (experience, projects, **stories**), never made-up facts."
-    )
-
-c1, c2 = st.columns([5, 1], vertical_alignment="center")
-query = c1.text_input(
-    "Search questions",
-    placeholder="Search questions, e.g. team, failure, why",
-    label_visibility="collapsed",
-    icon=":material/search:",
-)
-with c2.popover("AI model", icon=":material/tune:", use_container_width=True):
-    picked_model = st.selectbox(
-        "Model for drafts", [AUTO, *models], disabled=not models, key="ai_model"
-    )
-if not models:
-    st.info("Set LIFE200_GEMINI_API_KEY in .env to draft answers with AI.")
-if not any(e.kind == "story" for e in profile.entries):
-    st.warning(
-        'You have no stories yet. Behavioural questions ("tell me about a time...") need '
-        "them: add a few on **My profile → Stories**."
-    )
 
 
 @dataclass
@@ -129,8 +102,12 @@ def _items(
             if a.round_id == round_id and (a.kind or PRACTICE) == kind
         ]
     have = {i.question for i in saved}
+    if not with_defaults:
+        return saved
     defaults = [Item(q, c) for q, c in DEFAULT_CATEGORY.items() if q not in have]
-    return (defaults if with_defaults else []) + saved
+    # Built-in questions stay in their usual order, answered or not; the user's own come after.
+    order = {q: n for n, q in enumerate(GENERAL_QUESTIONS)}
+    return sorted(defaults + saved, key=lambda i: order.get(i.question, len(order)))
 
 
 def _save(item: Item, interview: InterviewRow | None, **changes: Any) -> None:
@@ -148,9 +125,9 @@ def _save(item: Item, interview: InterviewRow | None, **changes: Any) -> None:
         )
 
 
-def _toggle(key: str) -> bool:
+def _toggle(key: str, default: bool = False) -> bool:
     """A header that opens and closes, remembered across reruns."""
-    return bool(st.session_state.get(key, False))
+    return bool(st.session_state.get(key, default))
 
 
 def _flash(message: str) -> None:
@@ -179,13 +156,43 @@ def _height(text: str) -> int:
     return max(140, min(900, 26 * lines + 40))
 
 
+def _editor(label: str, saved: str, key: str, placeholder: str = "") -> str:
+    """A text box that keeps unsaved typing while the user looks at another version."""
+    if key not in st.session_state:
+        st.session_state[key] = st.session_state.get(f"unsaved_{key}", saved)
+    text = st.text_area(
+        label,
+        height=_height(st.session_state[key]),
+        key=key,
+        label_visibility="collapsed",
+        placeholder=placeholder,
+    )
+    st.session_state[f"unsaved_{key}"] = text
+    return text
+
+
+def _forget(key: str) -> None:
+    """Drop what was typed in an `_editor`, so it shows the saved text again."""
+    st.session_state.pop(key, None)
+    st.session_state.pop(f"unsaved_{key}", None)
+
+
+def _model() -> str | None:
+    """The AI model picked under "Write with AI"; None lets the app choose."""
+    picked = st.session_state.get("ai_model", AUTO)
+    return picked if picked in models else None
+
+
+def _pick_model(key: str) -> None:
+    st.session_state["ai_model"] = st.session_state[key]
+
+
 def _generate(item: Item, interview: InterviewRow | None, key: str, base: str) -> None:
     """New AI versions are added to the ones already there; nothing is replaced."""
     count = int(st.session_state.get(f"g_n_{key}", 1))
     length = str(st.session_state.get(f"g_len_{key}", "Medium"))
     wishes = str(st.session_state.get(f"g_ask_{key}", ""))
-    model = None if picked_model == AUTO else picked_model
-    found = writer_from_settings(settings, model, quick=True)
+    found = writer_from_settings(settings, _model(), quick=True)
     assert found is not None
     write, label = found
     with st.spinner(f"Writing {count} version(s) with {label}…"):
@@ -248,18 +255,26 @@ def _confirm_delete(what: str, delete: Callable[..., None], *args: Any) -> None:
             st.rerun()
 
 
+def _ask_delete(what: str, delete: Callable[..., None], *args: Any) -> None:
+    """Ask from inside another dialog: only one can be open, so this one opens on the next run."""
+    st.session_state["_ask"] = (what, delete, *args)
+
+
 def _delete_version(item: Item, interview: InterviewRow | None, key: str, version: int) -> None:
     _save(item, interview, drafts=item.drafts[: version - 1] + item.drafts[version:])
     for j in range(version, len(item.drafts) + 1):
-        st.session_state.pop(f"ver_{key}_{j}", None)
+        _forget(f"ver_{key}_{j}")
     st.session_state[f"view_{key}"] = 0
     _flash("Version deleted.")
 
 
-def _delete_question(answer_id: int, open_key: str) -> None:
+def _delete_question(answer_id: int, key: str, versions: int) -> None:
     with session() as s, s.begin():
         delete_answer(s, user_id(), answer_id)
-    st.session_state.pop(open_key, None)
+    for name in ("open", "view", "edit"):
+        st.session_state.pop(f"{name}_{key}", None)
+    for box in [f"ans_{key}", *[f"ver_{key}_{i + 1}" for i in range(versions)]]:
+        _forget(box)
     _flash("Question deleted.")
 
 
@@ -275,205 +290,290 @@ def _delete_round(round_id: int) -> None:
     _flash("Round deleted.")
 
 
+def _menu(item: Item, key: str, interview: InterviewRow | None, categories: list[str]) -> None:
+    """Less common actions, kept out of the way of the answer."""
+    name = f"menu_{key}"
+    with st.popover(
+        "",
+        icon=":material/more_horiz:",
+        type="tertiary",
+        help="Category, new version, delete",
+        key=_popover_key(name),
+        on_change="rerun",
+    ):
+        move = st.selectbox(
+            "Category",
+            categories,
+            index=categories.index(item.category),
+            key=f"cat_{key}_{item.category}",
+            accept_new_options=True,
+            filter_mode="contains",
+            help="Type a name to make a new category.",
+        )
+        if move and move.strip() and move.strip() != item.category:
+            _save(item, interview, category=move)
+            _close_popover(name)
+            _flash(f"Moved to {move.strip()}.")
+            st.rerun()
+        if st.button("Add another version", key=f"blank_{key}", icon=":material/add:"):
+            _save(item, interview, drafts=[*item.drafts, {"text": "", "warnings": [], "model": ""}])
+            st.session_state[f"view_{key}"] = len(item.drafts) + 1
+            _close_popover(name)
+            st.rerun()
+        if item.answer_id is not None and st.button(
+            "Delete question", key=f"del_{key}", icon=":material/delete:"
+        ):
+            _close_popover(name)
+            _confirm_delete(
+                "this question and all its versions",
+                _delete_question,
+                item.answer_id,
+                key,
+                len(item.drafts),
+            )
+
+
+def _write_with_ai(item: Item, interview: InterviewRow | None, key: str, text: str) -> None:
+    with st.popover(
+        "Write with AI",
+        icon=":material/auto_awesome:",
+        disabled=not models,
+        help=None if models else "AI is not set up: add a Gemini API key.",
+        key=_popover_key(f"ai_pop_{key}"),
+        on_change="rerun",
+    ):
+        st.radio("Length", list(LENGTHS), index=1, horizontal=True, key=f"g_len_{key}")
+        st.text_area(
+            "Your instructions (optional)",
+            key=f"g_ask_{key}",
+            height=90,
+            placeholder="e.g. sound more confident · mention my SQL work · simpler words",
+        )
+        rewrite = bool(text.strip()) and st.toggle(
+            "Improve the answer I'm looking at",
+            key=f"g_base_{key}",
+            help="Off: write fresh from your profile.",
+        )
+        st.number_input("How many versions", 1, 3, 1, key=f"g_n_{key}")
+        # One choice for the whole page, shown in every card.
+        model_key = f"g_model_{key}"
+        st.session_state[model_key] = _model() or AUTO
+        st.selectbox(
+            "AI model", [AUTO, *models], key=model_key, on_change=_pick_model, args=(model_key,)
+        )
+        if st.button("Generate", key=f"gen_{key}", type="primary"):
+            _generate(item, interview, key, text if rewrite else "")
+
+
+def _top_answer(item: Item, interview: InterviewRow | None, key: str, label: str) -> None:
+    """Just the answer and Edit. The tools appear while editing, or when there is no answer."""
+    edit_key, box = f"edit_{key}", f"ans_{key}"
+    written = bool(item.answer.strip())
+    if written and not _toggle(edit_key):
+        st.html(f'<div class="answer">{escape(item.answer)}</div>')
+        if st.button("Edit", key=f"edit_btn_{key}", icon=":material/edit:"):
+            st.session_state[edit_key] = True
+            st.rerun()
+        return
+    _warn(item.warnings, key)
+    text = _editor(label, item.answer, box, "Write your answer, or let AI write a first version.")
+    with st.container(horizontal=True):
+        if st.button("Save", key=f"save_{key}_0", type="primary"):
+            _save(item, interview, answer=text)
+            _forget(box)
+            st.session_state[edit_key] = False
+            _flash("Saved.")
+            st.rerun()
+        _write_with_ai(item, interview, key, text)
+        if written and st.button("Cancel", key=f"cancel_{key}", type="tertiary"):
+            _forget(box)
+            st.session_state[edit_key] = False
+            st.rerun()
+
+
+def _version(
+    item: Item, interview: InterviewRow | None, key: str, current: int, seg_key: str, label: str
+) -> None:
+    draft = item.drafts[current - 1]
+    box = f"ver_{key}_{current}"
+    _warn(list(draft.get("warnings", [])), f"{key}_{current}")
+    text = _editor("Version", draft.get("text", ""), box)
+    with st.container(horizontal=True, vertical_alignment="center"):
+        if st.button("Save", key=f"save_{key}_{current}", type="primary"):
+            drafts = [dict(x) for x in item.drafts]
+            drafts[current - 1]["text"] = text
+            _save(item, interview, drafts=drafts)
+            _flash("Saved.")
+            st.rerun()
+        if st.button(
+            f"Use as {label[0].lower()}{label[1:]}",
+            key=f"use_{key}_{current}",
+            disabled=not text.strip(),
+        ):
+            _save(item, interview, answer=text, warnings=list(draft.get("warnings", [])))
+            _forget(f"ans_{key}")
+            st.session_state[f"edit_{key}"] = False
+            _next_run(seg_key, 0)
+            _flash(f"Saved as {label[0].lower()}{label[1:]}.")
+            st.rerun()
+        _write_with_ai(item, interview, key, text)
+        st.space("stretch")
+        st.caption(f"Written by {draft.get('model') or 'you'}", width="content")
+        if st.button(
+            "",
+            key=f"vd_{key}_{current}",
+            type="tertiary",
+            icon=":material/delete:",
+            help="Delete this version",
+        ):
+            _confirm_delete(f"version {current}", _delete_version, item, interview, key, current)
+
+
 def _card(item: Item, key: str, interview: InterviewRow | None, categories: list[str]) -> None:
     open_key = f"open_{key}"
     is_open = _toggle(open_key)
-    ready = bool(item.answer.strip())
     n = len(item.drafts)
     with st.container(border=True):
-        # Header: the question on the left, its category on the right.
-        h1, h2 = st.columns([5, 1.4], vertical_alignment="center")
+        head, menu = st.columns([14, 1], vertical_alignment="center")
+        ready = bool(item.answer.strip())
         icon = ":material/check_circle:" if ready else ":material/radio_button_unchecked:"
-        extra = f"  ·  :gray[{n} version{'s' if n != 1 else ''}]" if n else ""
-        if h1.button(
-            f"**{item.question}**{extra}", key=f"t_{key}", type="tertiary", icon=icon, wrap=True
+        extra = f"  ·  :gray[{n} version{'s' if n != 1 else ''}]" if n and not is_open else ""
+        if head.button(
+            f"**{item.question}**{extra}",
+            key=f"t_{key}",
+            type="tertiary",
+            icon=icon,
+            wrap=True,
         ):
             st.session_state[open_key] = not is_open
             st.rerun()
-        move = h2.selectbox(
-            "Category",
-            categories,
-            index=categories.index(item.category) if item.category in categories else 0,
-            key=f"cat_{key}",
-            label_visibility="collapsed",
-        )
-        if move != item.category:
-            _save(item, interview, category=move)
-            _flash(f"Moved to {move}.")
-            st.rerun()
         if not is_open:
             return
+        with menu, st.container(horizontal=True, horizontal_alignment="right"):
+            _menu(item, key, interview, categories)
 
-        # Which answer to look at: mine, or one of the versions.
-        mine = "What I answered" if item.kind == REAL else "My answer"
-        names = [f"⭐ {mine}", *[f"Version {i + 1}" for i in range(n)]]
-        view_key = f"view_{key}"
-        current = min(int(st.session_state.get(view_key, 0)), n)
+        label = "What I answered" if item.kind == REAL else "Top answer"
+        current = min(int(st.session_state.get(f"view_{key}", 0)), n)
         seg_key = f"seg_{key}_{n}"
-        if seg_key not in st.session_state:
-            st.session_state[seg_key] = current
-        v1, v2 = st.columns([1.3, 6], vertical_alignment="center")
-        if v1.button("Blank version", key=f"blank_{key}", icon=":material/add:"):
-            _save(item, interview, drafts=[*item.drafts, {"text": "", "warnings": [], "model": ""}])
-            st.session_state[view_key] = n + 1
-            st.rerun()
-        picked = v2.segmented_control(
-            "Answers",
-            range(n + 1),
-            format_func=lambda i: names[i],
-            key=seg_key,
-            label_visibility="collapsed",
-        )
-        current = current if picked is None else int(picked)
-        st.session_state[view_key] = current
-
+        if n:
+            names = [label, *[f"Version {i + 1}" for i in range(n)]]
+            if seg_key not in st.session_state:
+                st.session_state[seg_key] = current
+            current = int(
+                st.segmented_control(
+                    "Answers",
+                    range(n + 1),
+                    format_func=lambda i: names[i],
+                    key=seg_key,
+                    label_visibility="collapsed",
+                    required=True,
+                )
+                or 0
+            )
+        st.session_state[f"view_{key}"] = current
         if current == 0:
-            _warn(item.warnings, key)
-            text = st.text_area(
-                mine,
-                item.answer,
-                height=_height(item.answer),
-                key=f"ans_{key}",
-                label_visibility="collapsed",
-                placeholder="Write your answer, or generate one with AI below.",
-            )
+            _top_answer(item, interview, key, label)
         else:
-            d = item.drafts[current - 1]
-            _warn(list(d.get("warnings", [])), f"{key}_{current}")
-            text = st.text_area(
-                "Version",
-                d.get("text", ""),
-                height=_height(d.get("text", "")),
-                key=f"ver_{key}_{current}",
-                label_visibility="collapsed",
-            )
-            st.caption(f"Written by {d.get('model') or 'you'}")
+            _version(item, interview, key, current, seg_key, label)
 
-        # Actions: save, use and AI on the left, delete on the right.
-        with st.container(horizontal=True):
-            if st.button(
-                "Save", key=f"save_{key}_{current}", type="primary", icon=":material/save:"
-            ):
-                if current == 0:
-                    _save(item, interview, answer=text)
-                else:
-                    drafts = [dict(x) for x in item.drafts]
-                    drafts[current - 1]["text"] = text
-                    _save(item, interview, drafts=drafts)
-                _flash("Saved.")
-                st.rerun()
-            if current > 0 and st.button(
-                "Use as my answer", key=f"use_{key}_{current}", icon=":material/star:"
-            ):
-                d = item.drafts[current - 1]
-                _save(item, interview, answer=text, warnings=list(d.get("warnings", [])))
-                st.session_state.pop(f"ans_{key}", None)
-                _next_run(seg_key, 0)
-                _flash("Now your answer.")
-                st.rerun()
+
+def _add_question(
+    box: str, prefix: str, interview_id: int | None, round_id: int | None, kind: str, have: set[str]
+) -> None:
+    """Runs as soon as a question is picked or typed, then empties the box for the next one."""
+    question = str(st.session_state.get(box) or "").strip()
+    st.session_state[box] = None
+    if not question:
+        return
+    if question.casefold() in have:
+        _flash("That question is already in the list.")
+        return
+    with session() as s, s.begin():
+        if interview_id is not None and kind == PRACTICE:
+            add_practice(s, user_id(), interview_id, round_id, [question])
+        else:
+            save_answer(s, user_id(), interview_id, question, round_id=round_id, kind=kind)
+    for key in [k for k in st.session_state if str(k).startswith(f"cat_open_{prefix}_")]:
+        st.session_state[key] = True  # so the new question is in view
+    _flash("Question added.")
+
+
+def _add_box(
+    items: list[Item], prefix: str, interview: InterviewRow | None, round_id: int | None, kind: str
+) -> None:
+    """One box to pick a common question or type a new one."""
+    have = {i.question.casefold() for i in items}
+    options: list[str] = []
+    hint = "Add a question: type it and press Enter"
+    if interview is not None:
+        with session() as s:
+            own = [a.question for a in list_answers(s, user_id(), None)]
+        options = [q for q in dict.fromkeys([*GENERAL_QUESTIONS, *own]) if q.casefold() not in have]
+        hint = "Add a question: pick a common one, or type your own and press Enter"
+        if kind == REAL:
+            hint = "Add a question they asked: pick a common one, or type it and press Enter"
+    box = f"nq_{prefix}"
+    st.selectbox(
+        "Add a question",
+        options,
+        index=None,
+        key=box,
+        placeholder=hint,
+        icon=":material/add:",
+        label_visibility="collapsed",
+        accept_new_options=True,
+        filter_mode="contains",
+        on_change=_add_question,
+        args=(box, prefix, interview.id if interview else None, round_id, kind, have),
+    )
+
+
+def _list_tools(prefix: str, categories: list[str], rename: bool) -> str:
+    """Search and list controls, right above the questions. Returns the search text."""
+    with st.container(horizontal=True, vertical_alignment="center"):
+        typed = st.text_input(
+            "Search questions",
+            key=f"search_{prefix}",
+            type="search",
+            placeholder="Search questions and answers",
+            label_visibility="collapsed",
+            icon=":material/search:",
+            live=True,
+            width=360,
+        )
+        query = (typed or "").strip()
+        st.space("stretch")
+        if rename:
             with st.popover(
-                "Write with AI",
-                icon=":material/auto_awesome:",
-                disabled=not models,
-                key=_popover_key(f"ai_pop_{key}"),
+                "Rename category",
+                type="tertiary",
+                key=_popover_key(f"rename_pop_{prefix}"),
                 on_change="rerun",
             ):
-                st.radio("Length", list(LENGTHS), index=1, horizontal=True, key=f"g_len_{key}")
-                st.text_area(
-                    "Your instructions (optional)",
-                    key=f"g_ask_{key}",
-                    height=90,
-                    placeholder="e.g. sound more confident · mention my SQL work · simpler words",
+                old = st.selectbox(
+                    "Category", [c for c in categories if c != OTHER] or [OTHER], key=f"ro_{prefix}"
                 )
-                rewrite = bool(text.strip()) and st.toggle(
-                    "Improve the answer I'm looking at",
-                    key=f"g_base_{key}",
-                    help="Off: write fresh from your profile.",
-                )
-                st.number_input("How many versions", 1, 3, 1, key=f"g_n_{key}")
-                if st.button("Generate", key=f"gen_{key}", type="primary"):
-                    _generate(item, interview, key, text if rewrite else "")
-            st.space("stretch")
-            if current > 0:
-                if st.button("Delete version", key=f"vd_{key}_{current}", icon=":material/delete:"):
-                    _confirm_delete(
-                        f"version {current}", _delete_version, item, interview, key, current
-                    )
-            elif item.answer_id is not None and st.button(
-                "Delete question", key=f"del_{key}", icon=":material/delete:"
+                new = st.text_input("New name", key=f"rn_{prefix}")
+                if st.button("Rename", key=f"rb_{prefix}", disabled=not new.strip()):
+                    with session() as s, s.begin():
+                        rename_category(s, user_id(), old, new)
+                    _close_popover(f"rename_pop_{prefix}")
+                    _next_run(f"rn_{prefix}", "")
+                    _flash("Category renamed.")
+                    st.rerun()
+        if not query:
+            keys = [f"cat_open_{prefix}_{c}" for c in categories]
+            any_open = any(_toggle(k, True) for k in keys)
+            if st.button(
+                "Collapse all" if any_open else "Expand all",
+                key=f"all_{prefix}",
+                type="tertiary",
+                icon=":material/unfold_less:" if any_open else ":material/unfold_more:",
             ):
-                _confirm_delete(
-                    "this question and all its versions",
-                    _delete_question,
-                    item.answer_id,
-                    open_key,
-                )
-
-
-def _toolbar(
-    interview: InterviewRow | None,
-    prefix: str,
-    categories: list[str],
-    round_id: int | None,
-    kind: str,
-    rename: bool,
-) -> None:
-    bar = st.container(horizontal=True, vertical_alignment="center")
-    title = "Add a real question" if kind == REAL else "Add a question"
-    with bar.popover(
-        title,
-        icon=":material/add:",
-        type="primary",
-        key=_popover_key(f"add_pop_{prefix}"),
-        on_change="rerun",
-    ):
-        new_q = st.text_input("Question", key=f"nq_{prefix}")
-        cat = st.selectbox("Category", [*categories, NEW], key=f"nc_{prefix}")
-        new_cat = st.text_input("Category name", key=f"ncn_{prefix}") if cat == NEW else ""
-        if st.button("Add", key=f"add_{prefix}", type="primary", disabled=not new_q.strip()):
-            chosen = new_cat.strip() if cat == NEW else cat
-            with session() as s, s.begin():
-                save_answer(
-                    s,
-                    user_id(),
-                    interview.id if interview else None,
-                    new_q,
-                    category=chosen or OTHER,
-                    round_id=round_id,
-                    kind=kind,
-                )
-            _close_popover(f"add_pop_{prefix}")
-            _next_run(f"nq_{prefix}", "")
-            st.session_state[f"cat_open_{prefix}_{chosen or OTHER}"] = True
-            _flash("Question added.")
-            st.rerun()
-    if rename:
-        with bar.popover(
-            "Rename category",
-            icon=":material/edit:",
-            key=_popover_key(f"rename_pop_{prefix}"),
-            on_change="rerun",
-        ):
-            old = st.selectbox(
-                "Category", [c for c in categories if c != OTHER] or [OTHER], key=f"ro_{prefix}"
-            )
-            new = st.text_input("New name", key=f"rn_{prefix}")
-            if st.button("Rename", key=f"rb_{prefix}", disabled=not new.strip()):
-                with session() as s, s.begin():
-                    rename_category(s, user_id(), old, new)
-                _close_popover(f"rename_pop_{prefix}")
-                _next_run(f"rn_{prefix}", "")
-                _flash("Category renamed.")
+                for k in keys:
+                    st.session_state[k] = not any_open
                 st.rerun()
-    bar.space("stretch")
-    if bar.button("Open all", key=f"oa_{prefix}", type="tertiary", icon=":material/unfold_more:"):
-        for c in categories:
-            st.session_state[f"cat_open_{prefix}_{c}"] = True
-        st.rerun()
-    if bar.button("Close all", key=f"ca_{prefix}", type="tertiary", icon=":material/unfold_less:"):
-        for c in categories:
-            st.session_state[f"cat_open_{prefix}_{c}"] = False
-        st.rerun()
+    return query
 
 
 def _questions(
@@ -483,44 +583,68 @@ def _questions(
     kind: str = PRACTICE,
 ) -> None:
     items = _items(interview, with_defaults, round_id, kind)
-    defaults = list(DEFAULT_QUESTIONS) if with_defaults or kind == PRACTICE else []
-    found = sorted({i.category for i in items} - set(defaults) - {OTHER})
-    categories = [*defaults, *found, OTHER]
+    used = {i.category for i in items}
+    categories = [*DEFAULT_QUESTIONS, *sorted(used - set(DEFAULT_QUESTIONS) - {OTHER}), OTHER]
     prefix = f"i{interview.id}r{round_id}{kind}" if interview else "g"
-    _toolbar(interview, prefix, categories, round_id, kind, rename=with_defaults)
+    with st.container(horizontal=True, vertical_alignment="center"):
+        _add_box(items, prefix, interview, round_id, kind)
+        suggest = (
+            interview is not None
+            and kind == PRACTICE
+            and st.button(
+                "Suggest from job description",
+                key=f"suggest_{round_id}",
+                disabled=not models,
+                icon=":material/lightbulb:",
+            )
+        )
+    if interview is not None and round_id is not None and kind == PRACTICE:
+        _suggest_flow(interview, round_id, suggest, sum(i.category == LIKELY for i in items))
+    if not items:
+        st.caption(
+            "After the interview, note what they asked and how you answered."
+            if kind == REAL
+            else "No questions yet."
+        )
+        return
 
-    shown = set(search([i.question for i in items], query)) if query else None
-    any_shown = False
-    for cat in categories:
-        in_cat = [i for i in items if i.category == cat and (shown is None or i.question in shown)]
+    shown_categories = [c for c in categories if c in used]
+    query = ""
+    if len(items) >= SEARCH_FROM:
+        query = _list_tools(prefix, shown_categories, rename=with_defaults)
+    if query:
+        items = [i for i in items if search([f"{i.question} {i.category} {i.answer}"], query)]
+        if not items:
+            st.caption("No questions match.")
+    for cat in shown_categories:
+        in_cat = [i for i in items if i.category == cat]
         if not in_cat:
             continue
-        any_shown = True
         answered = sum(bool(i.answer.strip()) for i in in_cat)
-        cat_key = f"cat_open_{prefix}_{cat}"
-        is_open = bool(query) or _toggle(cat_key)
-        arrow = ":material/expand_more:" if is_open else ":material/chevron_right:"
         colour = "green" if answered == len(in_cat) else "gray"
-        if st.button(
-            f"**{cat}** &nbsp; :{colour}-badge[{answered}/{len(in_cat)} ready]",
+        title = f"**{cat}** &nbsp; :{colour}-badge[{answered}/{len(in_cat)} ready]"
+        cat_key = f"cat_open_{prefix}_{cat}"
+        is_open = bool(query) or _toggle(cat_key, True)
+        if query:
+            st.markdown(title)
+        elif st.button(
+            title,
             key=f"h_{cat_key}",
             type="tertiary",
-            icon=arrow,
+            icon=":material/expand_more:" if is_open else ":material/chevron_right:",
         ):
             st.session_state[cat_key] = not is_open
             st.rerun()
         if is_open:
             for item in in_cat:
-                ident = item.answer_id or f"d{GENERAL_QUESTIONS.index(item.question)}"
+                # Built-in questions keep one key, so saving the first answer leaves them open.
+                built_in = interview is None and item.question in GENERAL_QUESTIONS
+                ident = f"d{GENERAL_QUESTIONS.index(item.question)}" if built_in else item.answer_id
                 _card(item, f"{prefix}_{ident}", interview, categories)
-    if not any_shown:
-        st.caption("No questions match." if query else "No questions yet. Add one above.")
 
 
 def _suggest(row: InterviewRow, round_id: int) -> None:
-    found_writer = writer_from_settings(
-        settings, None if picked_model == AUTO else picked_model, quick=True
-    )
+    found_writer = writer_from_settings(settings, _model(), quick=True)
     assert found_writer is not None
     write, wlabel = found_writer
     with st.spinner(f"Reading the job description with {wlabel}…"):
@@ -538,10 +662,136 @@ def _suggest(row: InterviewRow, round_id: int) -> None:
     st.rerun()
 
 
+def _suggest_flow(row: InterviewRow, round_id: int, pressed: bool, likely: int) -> None:
+    """Suggest questions, asking first when this round already has suggestions."""
+    confirm = f"confirm_suggest_{round_id}"
+    if pressed and not row.job_description.strip():
+        st.toast("Paste the job description first.", icon=":material/description:")
+        _interview_dialog(row)
+    elif pressed and likely:
+        st.session_state[confirm] = True
+    elif pressed:
+        _suggest(row, round_id)
+    if not st.session_state.get(confirm):
+        return
+    with st.container(horizontal=True, vertical_alignment="center"):
+        st.markdown(f"You already have {likely} suggested questions. Add more?", width="content")
+        yes = st.button("Suggest more", key=f"yes_{round_id}", type="primary")
+        if st.button("Cancel", key=f"no_{round_id}"):
+            st.session_state.pop(confirm)
+            st.rerun()
+    if yes:
+        st.session_state.pop(confirm)
+        _suggest(row, round_id)
+
+
+def _save_interview(interview_id: int) -> None:
+    names = ("company", "role", "job_description", "notes")
+    with session() as s, s.begin():
+        save_interview(
+            s,
+            user_id(),
+            interview_id,
+            **{n: st.session_state[f"d_{n}_{interview_id}"] for n in names},
+        )
+    _flash("Saved.")
+
+
+@st.dialog("Job and notes", width="large")
+def _interview_dialog(row: InterviewRow) -> None:
+    with st.form(f"details_{row.id}", border=False):
+        c1, c2 = st.columns(2)
+        c1.text_input("Company", row.company, key=f"d_company_{row.id}")
+        c2.text_input("Role", row.role, key=f"d_role_{row.id}")
+        st.text_area(
+            "Job description", row.job_description, height=320, key=f"d_job_description_{row.id}"
+        )
+        st.text_area(
+            "Notes",
+            row.notes,
+            height=100,
+            placeholder="Interviewers, format, what you researched",
+            key=f"d_notes_{row.id}",
+        )
+        if st.form_submit_button(
+            "Save",
+            key=f"save_interview_{row.id}",
+            type="primary",
+            on_click=_save_interview,
+            args=(row.id,),
+        ):
+            st.rerun()
+    what = f"the interview **{row.company or '(untitled)'}**, its rounds and questions"
+    if st.button(
+        "Delete this interview",
+        key=f"del_interview_{row.id}",
+        type="tertiary",
+        icon=":material/delete:",
+        on_click=_ask_delete,
+        args=(what, _delete_interview, row.id),
+    ):
+        st.rerun()
+
+
+def _save_round(interview_id: int, round_id: int) -> None:
+    names = ("name", "on", "at", "status", "notes")
+    with session() as s, s.begin():
+        save_round(
+            s,
+            user_id(),
+            interview_id,
+            round_id,
+            **{n: st.session_state[f"r_{n}_{round_id}"] for n in names},
+        )
+    _flash("Saved.")
+
+
+@st.dialog("Round details", width="medium")
+def _round_dialog(r: InterviewRoundRow) -> None:
+    with st.form(f"round_{r.id}", border=False):
+        c1, c2 = st.columns(2)
+        c1.text_input("Name", r.name, key=f"r_name_{r.id}")
+        c2.selectbox(
+            "Status",
+            list(ROUND_STATUS),
+            index=list(ROUND_STATUS).index(r.status) if r.status in ROUND_STATUS else 0,
+            format_func=ROUND_STATUS.__getitem__,
+            key=f"r_status_{r.id}",
+        )
+        c1.date_input("Date", value=r.on, key=f"r_on_{r.id}")
+        c2.time_input("Time", value=r.at, step=900, key=f"r_at_{r.id}")
+        st.text_area(
+            "How it went",
+            r.notes,
+            height=120,
+            placeholder="Who you met, what to improve",
+            key=f"r_notes_{r.id}",
+        )
+        if st.form_submit_button(
+            "Save",
+            key=f"save_round_{r.id}",
+            type="primary",
+            on_click=_save_round,
+            args=(r.interview_id, r.id),
+        ):
+            st.rerun()
+    if st.button(
+        "Delete round",
+        key=f"del_round_{r.id}",
+        type="tertiary",
+        icon=":material/delete:",
+        on_click=_ask_delete,
+        args=(f"the round **{r.name or 'Round'}** and its questions", _delete_round, r.id),
+    ):
+        st.rerun()
+
+
+if "_ask" in st.session_state:
+    _confirm_delete(*st.session_state.pop("_ask"))
+
 general, company = st.tabs(["Common questions", "My interviews"])
 
 with general:
-    st.caption("Questions almost every interview asks. Prepare these once, reuse them everywhere.")
     _questions(None, with_defaults=True)
 
 with company:
@@ -550,12 +800,14 @@ with company:
     names = {i[0]: " · ".join(x for x in i[1:] if x) or "(untitled)" for i in interviews}
     if "new_interview" in st.session_state:
         st.session_state["pick_interview"] = st.session_state.pop("new_interview")
-    chosen = st.selectbox(
+    top = st.container(horizontal=True, vertical_alignment="center")
+    chosen = top.selectbox(
         "Interview",
         [None, *names],
         index=1 if interviews else 0,
         format_func=lambda i: "+ New interview" if i is None else names[i],
         key="pick_interview",
+        label_visibility="collapsed",
     )
 
     if chosen is None:
@@ -615,42 +867,8 @@ with company:
         for r in rounds:
             s.expunge(r)
 
-    d1, d2 = st.columns(2)
-    with d2.expander("Job description", icon=":material/description:"), st.form("jd"):
-        jd = st.text_area(
-            "Job description", row.job_description, height=500, label_visibility="collapsed"
-        )
-        if st.form_submit_button("Save job description", type="primary"):
-            with session() as s, s.begin():
-                save_interview(s, user_id(), row.id, job_description=jd)
-            st.rerun()
-    details = d1.expander("Interview details", icon=":material/edit:")
-    with details, st.form("details", border=False):
-        c1, c2 = st.columns(2)
-        company_name = c1.text_input("Company", row.company)
-        role = c2.text_input("Role", row.role)
-        notes = st.text_area(
-            "Notes", row.notes, height=100, placeholder="Interviewers, format, what you researched"
-        )
-        if st.form_submit_button("Save details", type="primary"):
-            with session() as s, s.begin():
-                save_interview(
-                    s,
-                    user_id(),
-                    row.id,
-                    company=company_name,
-                    role=role,
-                    notes=notes,
-                )
-            st.rerun()
-    if details.button(
-        "Delete this interview", key=f"del_interview_{row.id}", icon=":material/delete:"
-    ):
-        _confirm_delete(
-            f"the interview **{names[row.id]}**, its rounds and questions",
-            _delete_interview,
-            row.id,
-        )
+    if top.button("Job and notes", key=f"details_btn_{row.id}", icon=":material/description:"):
+        _interview_dialog(row)
 
     def _when(r: InterviewRoundRow) -> str:
         if r.on is None:
@@ -678,100 +896,22 @@ with company:
 
     for tab, r in zip(tabs, rounds, strict=False):
         with tab:
-            round_details = st.expander("Round details", expanded=False)
-            with round_details, st.form(f"round_{r.id}", border=False):
-                c1, c2, c3, c4 = st.columns([2, 1, 1, 1.4])
-                name = c1.text_input("Name", r.name)
-                day_v: date | None = c2.date_input("Date", value=r.on)
-                at_v: time | None = c3.time_input("Time", value=r.at, step=900)
-                status = c4.selectbox(
-                    "Status",
-                    list(ROUND_STATUS),
-                    index=list(ROUND_STATUS).index(r.status) if r.status in ROUND_STATUS else 0,
-                    format_func=ROUND_STATUS.__getitem__,
-                )
-                how = st.text_area(
-                    "How it went", r.notes, height=80, placeholder="Who you met, what to improve"
-                )
-                if st.form_submit_button("Save", type="primary"):
-                    with session() as s, s.begin():
-                        save_round(
-                            s,
-                            user_id(),
-                            row.id,
-                            r.id,
-                            name=name,
-                            on=day_v,
-                            at=at_v,
-                            status=status,
-                            notes=how,
-                        )
-                    st.rerun()
-            if round_details.button(
-                "Delete round", key=f"del_round_{r.id}", icon=":material/delete:"
-            ):
-                _confirm_delete(
-                    f"the round **{r.name or 'Round'}** and its questions", _delete_round, r.id
-                )
-
-            mock, real = st.tabs(
-                [":material/fitness_center: Practice", ":material/assignment: Real questions asked"]
-            )
-            with mock, st.container(border=True):
-                st.markdown("**Build your practice list**")
-                st.caption(
-                    "Pick common questions (your saved answers come along) or let AI read the job."
-                )
-                c1, c2, c3 = st.columns([4, 0.7, 2.2], vertical_alignment="bottom")
-                picks = c1.multiselect(
-                    "Add from common questions",
-                    list(GENERAL_QUESTIONS),
-                    key=f"picks_{r.id}",
-                    placeholder="Choose common questions",
+            with st.container(horizontal=True, vertical_alignment="center"):
+                kind = st.segmented_control(
+                    "Questions",
+                    [PRACTICE, REAL],
+                    default=PRACTICE,
+                    format_func={PRACTICE: "Practice", REAL: "Real questions asked"}.__getitem__,
+                    key=f"kind_{r.id}",
                     label_visibility="collapsed",
+                    required=True,
                 )
-                if c2.button(
-                    "Add", key=f"addp_{r.id}", disabled=not picks, use_container_width=True
+                st.space("stretch")
+                if st.button(
+                    "Round details",
+                    key=f"round_btn_{r.id}",
+                    type="tertiary",
+                    icon=":material/edit_calendar:",
                 ):
-                    with session() as s, s.begin():
-                        added = add_practice(s, user_id(), row.id, r.id, picks)
-                    _next_run(f"picks_{r.id}", [])
-                    _flash(f"Added {added} question(s).")
-                    st.rerun()
-                with session() as s:
-                    likely = sum(
-                        a.round_id == r.id and a.category == LIKELY
-                        for a in list_answers(s, user_id(), row.id)
-                    )
-                confirm = f"confirm_suggest_{r.id}"
-                if c3.button(
-                    "Suggest from job description",
-                    key=f"suggest_{r.id}",
-                    disabled=not models,
-                    icon=":material/lightbulb:",
-                    use_container_width=True,
-                ):
-                    if likely:
-                        st.session_state[confirm] = True
-                    else:
-                        _suggest(row, r.id)
-                if st.session_state.get(confirm):
-                    st.warning(
-                        f"You already have {likely} suggested questions for this round. "
-                        "Suggest more? Ones you already have are not added twice."
-                    )
-                    y, n, _ = st.columns([1, 1, 4])
-                    if y.button("Yes, suggest more", key=f"yes_{r.id}", type="primary"):
-                        st.session_state.pop(confirm)
-                        _suggest(row, r.id)
-                    if n.button("Cancel", key=f"no_{r.id}"):
-                        st.session_state.pop(confirm)
-                        st.rerun()
-            with mock:
-                _questions(row, with_defaults=False, round_id=r.id, kind=PRACTICE)
-            with real:
-                st.caption(
-                    "After the round, write down what they really asked and how you answered. "
-                    "Next time, draft a better answer here."
-                )
-                _questions(row, with_defaults=False, round_id=r.id, kind=REAL)
+                    _round_dialog(r)
+            _questions(row, with_defaults=False, round_id=r.id, kind=kind or PRACTICE)
