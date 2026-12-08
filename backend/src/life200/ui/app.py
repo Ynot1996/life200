@@ -4,7 +4,7 @@ Anyone can search jobs. Signing in (Google, or a password for admins) adds: your
 matched jobs with tailored CVs and cover letters, and an application tracker.
 
 Run from the project folder:  make app
-Google sign-in needs backend/.streamlit/secrets.toml (see README).
+Google sign-in needs backend/.streamlit/secrets.toml (see docs/setup.md).
 """
 
 import streamlit as st
@@ -41,7 +41,7 @@ def sign_in_page() -> None:
         if st.button("Continue with Google", type="primary", icon=":material/login:"):
             st.login("google")
     else:
-        st.info("Google sign-in is not set up yet (see README: Google sign-in).")
+        st.info("Google sign-in is not set up yet (see docs/setup.md).")
     with st.expander("Admin sign-in with email and password"), st.form("login"):
         email = st.text_input("Email")
         password = st.text_input("Password", type="password")
