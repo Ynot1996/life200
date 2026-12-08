@@ -1,5 +1,6 @@
 """Interview prep: common questions by category, and questions for each company's interview."""
 
+from collections.abc import Callable
 from dataclasses import dataclass, field
 from datetime import date, time
 from typing import Any
@@ -45,11 +46,17 @@ NEW = "+ New category"
 LIKELY = "Likely for this job"
 
 st.title("Interview prep")
+# Long questions wrap; buttons centre wrapped lines unless told otherwise.
+st.html('<style>[class*="st-key-t_"] button * { text-align: left; }</style>')
 
 settings = get_settings()
 with session() as s:
     profile = load_profile(s, user_id())
 models = model_choices(settings)
+
+# Widgets can only be changed before they are drawn, so changes wait here for the next run.
+for _key, _value in st.session_state.pop("_next", {}).items():
+    st.session_state[_key] = _value
 
 if "_flash" in st.session_state:
     st.toast(st.session_state.pop("_flash"), icon=":material/check:")
@@ -151,6 +158,21 @@ def _flash(message: str) -> None:
     st.session_state["_flash"] = message
 
 
+def _next_run(key: str, value: Any) -> None:
+    """Set a widget on the next run, such as emptying a text box."""
+    st.session_state.setdefault("_next", {})[key] = value
+
+
+def _popover_key(name: str) -> str:
+    return f"{name}_{st.session_state.get(f'uses_{name}', 0)}"
+
+
+def _close_popover(name: str) -> None:
+    """Close it by giving it a new key. Setting its state to closed is not enough: the browser
+    remembers it as open and opens it again on a later run."""
+    st.session_state[f"uses_{name}"] = st.session_state.get(f"uses_{name}", 0) + 1
+
+
 def _height(text: str) -> int:
     """Tall enough to read the whole answer without scrolling inside the box."""
     lines = sum(max(1, len(line) // 150 + 1) for line in (text or " ").splitlines())
@@ -194,6 +216,7 @@ def _generate(item: Item, interview: InterviewRow | None, key: str, base: str) -
         if drafts and drafts[0].usage is not None:
             record(s, user_id(), "interview", drafts[0].usage)
     st.session_state[f"view_{key}"] = len(item.drafts) + 1  # open the first new version
+    _close_popover(f"ai_pop_{key}")
     _flash(f"Added {len(drafts)} new version(s).")
     st.rerun()
 
@@ -211,11 +234,45 @@ def _warn(warnings: list[str], key: str) -> None:
         st.rerun()
 
 
-def _confirm_delete(label: str, key: str, what: str) -> bool:
-    """A delete button that asks first. True once the user confirms."""
-    with st.popover(label, icon=":material/delete:"):
-        st.markdown(f"Delete {what}? This cannot be undone.")
-        return st.button("Yes, delete", key=key, type="primary")
+@st.dialog("Are you sure?")
+def _confirm_delete(what: str, delete: Callable[..., None], *args: Any) -> None:
+    """Ask before deleting. Pass values in `args`: a closure over a loop variable would see
+    the last item by the time the user answers."""
+    st.markdown(f"Delete {what}? This cannot be undone.")
+    with st.container(horizontal=True):
+        if st.button(
+            "Yes, delete", key="confirm_delete", type="primary", on_click=delete, args=args
+        ):
+            st.rerun()
+        if st.button("Cancel", key="cancel_delete"):
+            st.rerun()
+
+
+def _delete_version(item: Item, interview: InterviewRow | None, key: str, version: int) -> None:
+    _save(item, interview, drafts=item.drafts[: version - 1] + item.drafts[version:])
+    for j in range(version, len(item.drafts) + 1):
+        st.session_state.pop(f"ver_{key}_{j}", None)
+    st.session_state[f"view_{key}"] = 0
+    _flash("Version deleted.")
+
+
+def _delete_question(answer_id: int, open_key: str) -> None:
+    with session() as s, s.begin():
+        delete_answer(s, user_id(), answer_id)
+    st.session_state.pop(open_key, None)
+    _flash("Question deleted.")
+
+
+def _delete_interview(interview_id: int) -> None:
+    with session() as s, s.begin():
+        delete_interview(s, user_id(), interview_id)
+    _flash("Interview deleted.")
+
+
+def _delete_round(round_id: int) -> None:
+    with session() as s, s.begin():
+        delete_round(s, user_id(), round_id)
+    _flash("Round deleted.")
 
 
 def _card(item: Item, key: str, interview: InterviewRow | None, categories: list[str]) -> None:
@@ -228,7 +285,9 @@ def _card(item: Item, key: str, interview: InterviewRow | None, categories: list
         h1, h2 = st.columns([5, 1.4], vertical_alignment="center")
         icon = ":material/check_circle:" if ready else ":material/radio_button_unchecked:"
         extra = f"  ·  :gray[{n} version{'s' if n != 1 else ''}]" if n else ""
-        if h1.button(f"**{item.question}**{extra}", key=f"t_{key}", type="tertiary", icon=icon):
+        if h1.button(
+            f"**{item.question}**{extra}", key=f"t_{key}", type="tertiary", icon=icon, wrap=True
+        ):
             st.session_state[open_key] = not is_open
             st.rerun()
         move = h2.selectbox(
@@ -250,6 +309,9 @@ def _card(item: Item, key: str, interview: InterviewRow | None, categories: list
         names = [f"⭐ {mine}", *[f"Version {i + 1}" for i in range(n)]]
         view_key = f"view_{key}"
         current = min(int(st.session_state.get(view_key, 0)), n)
+        seg_key = f"seg_{key}_{n}"
+        if seg_key not in st.session_state:
+            st.session_state[seg_key] = current
         v1, v2 = st.columns([1.3, 6], vertical_alignment="center")
         if v1.button("Blank version", key=f"blank_{key}", icon=":material/add:"):
             _save(item, interview, drafts=[*item.drafts, {"text": "", "warnings": [], "model": ""}])
@@ -258,9 +320,8 @@ def _card(item: Item, key: str, interview: InterviewRow | None, categories: list
         picked = v2.segmented_control(
             "Answers",
             range(n + 1),
-            default=current,
             format_func=lambda i: names[i],
-            key=f"seg_{key}_{n}",
+            key=seg_key,
             label_visibility="collapsed",
         )
         current = current if picked is None else int(picked)
@@ -288,61 +349,65 @@ def _card(item: Item, key: str, interview: InterviewRow | None, categories: list
             )
             st.caption(f"Written by {d.get('model') or 'you'}")
 
-        # Actions: save and use on the left, AI in the middle, delete on the right.
-        a1, a2, a3, _, a5 = st.columns([0.8, 1.5, 1.4, 1.6, 1.3])
-        if a1.button("Save", key=f"save_{key}_{current}", type="primary", icon=":material/save:"):
-            if current == 0:
-                _save(item, interview, answer=text)
-            else:
-                drafts = [dict(x) for x in item.drafts]
-                drafts[current - 1]["text"] = text
-                _save(item, interview, drafts=drafts)
-            _flash("Saved.")
-            st.rerun()
-        if current > 0 and a2.button(
-            "Use as my answer", key=f"use_{key}_{current}", icon=":material/star:"
-        ):
-            d = item.drafts[current - 1]
-            _save(item, interview, answer=text, warnings=list(d.get("warnings", [])))
-            st.session_state.pop(f"ans_{key}", None)
-            st.session_state[view_key] = 0
-            _flash("Now your answer.")
-            st.rerun()
-        with a3.popover("Write with AI", icon=":material/auto_awesome:", disabled=not models):
-            st.radio("Length", list(LENGTHS), index=1, horizontal=True, key=f"g_len_{key}")
-            st.text_area(
-                "Your instructions (optional)",
-                key=f"g_ask_{key}",
-                height=90,
-                placeholder="e.g. sound more confident · mention my SQL work · simpler words",
-            )
-            rewrite = bool(text.strip()) and st.toggle(
-                "Improve the answer I'm looking at",
-                key=f"g_base_{key}",
-                help="Off: write fresh from your profile.",
-            )
-            st.number_input("How many versions", 1, 3, 1, key=f"g_n_{key}")
-            if st.button("Generate", key=f"gen_{key}", type="primary"):
-                _generate(item, interview, key, text if rewrite else "")
-        with a5:
-            if current > 0:
-                if _confirm_delete("Delete version", f"vd_{key}_{current}", "this version"):
-                    _save(
-                        item, interview, drafts=item.drafts[: current - 1] + item.drafts[current:]
-                    )
-                    for j in range(current, n + 1):
-                        st.session_state.pop(f"ver_{key}_{j}", None)
-                    st.session_state[view_key] = 0
-                    _flash("Version deleted.")
-                    st.rerun()
-            elif item.answer_id is not None and _confirm_delete(
-                "Delete question", f"del_{key}", "this question and all its versions"
+        # Actions: save, use and AI on the left, delete on the right.
+        with st.container(horizontal=True):
+            if st.button(
+                "Save", key=f"save_{key}_{current}", type="primary", icon=":material/save:"
             ):
-                with session() as s, s.begin():
-                    delete_answer(s, user_id(), item.answer_id)
-                st.session_state.pop(open_key, None)
-                _flash("Question deleted.")
+                if current == 0:
+                    _save(item, interview, answer=text)
+                else:
+                    drafts = [dict(x) for x in item.drafts]
+                    drafts[current - 1]["text"] = text
+                    _save(item, interview, drafts=drafts)
+                _flash("Saved.")
                 st.rerun()
+            if current > 0 and st.button(
+                "Use as my answer", key=f"use_{key}_{current}", icon=":material/star:"
+            ):
+                d = item.drafts[current - 1]
+                _save(item, interview, answer=text, warnings=list(d.get("warnings", [])))
+                st.session_state.pop(f"ans_{key}", None)
+                _next_run(seg_key, 0)
+                _flash("Now your answer.")
+                st.rerun()
+            with st.popover(
+                "Write with AI",
+                icon=":material/auto_awesome:",
+                disabled=not models,
+                key=_popover_key(f"ai_pop_{key}"),
+                on_change="rerun",
+            ):
+                st.radio("Length", list(LENGTHS), index=1, horizontal=True, key=f"g_len_{key}")
+                st.text_area(
+                    "Your instructions (optional)",
+                    key=f"g_ask_{key}",
+                    height=90,
+                    placeholder="e.g. sound more confident · mention my SQL work · simpler words",
+                )
+                rewrite = bool(text.strip()) and st.toggle(
+                    "Improve the answer I'm looking at",
+                    key=f"g_base_{key}",
+                    help="Off: write fresh from your profile.",
+                )
+                st.number_input("How many versions", 1, 3, 1, key=f"g_n_{key}")
+                if st.button("Generate", key=f"gen_{key}", type="primary"):
+                    _generate(item, interview, key, text if rewrite else "")
+            st.space("stretch")
+            if current > 0:
+                if st.button("Delete version", key=f"vd_{key}_{current}", icon=":material/delete:"):
+                    _confirm_delete(
+                        f"version {current}", _delete_version, item, interview, key, current
+                    )
+            elif item.answer_id is not None and st.button(
+                "Delete question", key=f"del_{key}", icon=":material/delete:"
+            ):
+                _confirm_delete(
+                    "this question and all its versions",
+                    _delete_question,
+                    item.answer_id,
+                    open_key,
+                )
 
 
 def _toolbar(
@@ -353,9 +418,15 @@ def _toolbar(
     kind: str,
     rename: bool,
 ) -> None:
-    c1, c2, _, c4, c5 = st.columns([1.3, 1.5, 3, 1, 1], vertical_alignment="center")
+    bar = st.container(horizontal=True, vertical_alignment="center")
     title = "Add a real question" if kind == REAL else "Add a question"
-    with c1.popover(title, icon=":material/add:", type="primary"):
+    with bar.popover(
+        title,
+        icon=":material/add:",
+        type="primary",
+        key=_popover_key(f"add_pop_{prefix}"),
+        on_change="rerun",
+    ):
         new_q = st.text_input("Question", key=f"nq_{prefix}")
         cat = st.selectbox("Category", [*categories, NEW], key=f"nc_{prefix}")
         new_cat = st.text_input("Category name", key=f"ncn_{prefix}") if cat == NEW else ""
@@ -371,13 +442,18 @@ def _toolbar(
                     round_id=round_id,
                     kind=kind,
                 )
-            for k in (f"nq_{prefix}", f"ncn_{prefix}"):
-                st.session_state.pop(k, None)
+            _close_popover(f"add_pop_{prefix}")
+            _next_run(f"nq_{prefix}", "")
             st.session_state[f"cat_open_{prefix}_{chosen or OTHER}"] = True
             _flash("Question added.")
             st.rerun()
     if rename:
-        with c2.popover("Rename category", icon=":material/edit:"):
+        with bar.popover(
+            "Rename category",
+            icon=":material/edit:",
+            key=_popover_key(f"rename_pop_{prefix}"),
+            on_change="rerun",
+        ):
             old = st.selectbox(
                 "Category", [c for c in categories if c != OTHER] or [OTHER], key=f"ro_{prefix}"
             )
@@ -385,13 +461,16 @@ def _toolbar(
             if st.button("Rename", key=f"rb_{prefix}", disabled=not new.strip()):
                 with session() as s, s.begin():
                     rename_category(s, user_id(), old, new)
+                _close_popover(f"rename_pop_{prefix}")
+                _next_run(f"rn_{prefix}", "")
                 _flash("Category renamed.")
                 st.rerun()
-    if c4.button("Open all", key=f"oa_{prefix}", type="tertiary", icon=":material/unfold_more:"):
+    bar.space("stretch")
+    if bar.button("Open all", key=f"oa_{prefix}", type="tertiary", icon=":material/unfold_more:"):
         for c in categories:
             st.session_state[f"cat_open_{prefix}_{c}"] = True
         st.rerun()
-    if c5.button("Close all", key=f"ca_{prefix}", type="tertiary", icon=":material/unfold_less:"):
+    if bar.button("Close all", key=f"ca_{prefix}", type="tertiary", icon=":material/unfold_less:"):
         for c in categories:
             st.session_state[f"cat_open_{prefix}_{c}"] = False
         st.rerun()
@@ -423,7 +502,7 @@ def _questions(
         arrow = ":material/expand_more:" if is_open else ":material/chevron_right:"
         colour = "green" if answered == len(in_cat) else "gray"
         if st.button(
-            f"#### {cat} &nbsp; :{colour}-badge[{answered}/{len(in_cat)} ready]",
+            f"**{cat}** &nbsp; :{colour}-badge[{answered}/{len(in_cat)} ready]",
             key=f"h_{cat_key}",
             type="tertiary",
             icon=arrow,
@@ -545,15 +624,15 @@ with company:
             with session() as s, s.begin():
                 save_interview(s, user_id(), row.id, job_description=jd)
             st.rerun()
-    with d1.expander("Interview details", icon=":material/edit:"), st.form("details"):
+    details = d1.expander("Interview details", icon=":material/edit:")
+    with details, st.form("details", border=False):
         c1, c2 = st.columns(2)
         company_name = c1.text_input("Company", row.company)
         role = c2.text_input("Role", row.role)
         notes = st.text_area(
             "Notes", row.notes, height=100, placeholder="Interviewers, format, what you researched"
         )
-        c1, c2 = st.columns([1, 4])
-        if c1.form_submit_button("Save details", type="primary"):
+        if st.form_submit_button("Save details", type="primary"):
             with session() as s, s.begin():
                 save_interview(
                     s,
@@ -564,18 +643,14 @@ with company:
                     notes=notes,
                 )
             st.rerun()
-        sure_key = f"sure_interview_{row.id}"
-        if not st.session_state.get(sure_key):
-            if c2.form_submit_button("Delete this interview", icon=":material/delete:"):
-                st.session_state[sure_key] = True
-                st.rerun()
-        elif c2.form_submit_button(
-            "Yes, delete the interview, its rounds and questions", type="primary"
-        ):
-            st.session_state.pop(sure_key)
-            with session() as s, s.begin():
-                delete_interview(s, user_id(), row.id)
-            st.rerun()
+    if details.button(
+        "Delete this interview", key=f"del_interview_{row.id}", icon=":material/delete:"
+    ):
+        _confirm_delete(
+            f"the interview **{names[row.id]}**, its rounds and questions",
+            _delete_interview,
+            row.id,
+        )
 
     def _when(r: InterviewRoundRow) -> str:
         if r.on is None:
@@ -603,7 +678,8 @@ with company:
 
     for tab, r in zip(tabs, rounds, strict=False):
         with tab:
-            with st.expander("Round details", expanded=False), st.form(f"round_{r.id}"):
+            round_details = st.expander("Round details", expanded=False)
+            with round_details, st.form(f"round_{r.id}", border=False):
                 c1, c2, c3, c4 = st.columns([2, 1, 1, 1.4])
                 name = c1.text_input("Name", r.name)
                 day_v: date | None = c2.date_input("Date", value=r.on)
@@ -617,8 +693,7 @@ with company:
                 how = st.text_area(
                     "How it went", r.notes, height=80, placeholder="Who you met, what to improve"
                 )
-                b1, b2 = st.columns([1, 4])
-                if b1.form_submit_button("Save", type="primary"):
+                if st.form_submit_button("Save", type="primary"):
                     with session() as s, s.begin():
                         save_round(
                             s,
@@ -632,16 +707,12 @@ with company:
                             notes=how,
                         )
                     st.rerun()
-                sure_round = f"sure_round_{r.id}"
-                if not st.session_state.get(sure_round):
-                    if b2.form_submit_button("Delete round", icon=":material/delete:"):
-                        st.session_state[sure_round] = True
-                        st.rerun()
-                elif b2.form_submit_button("Yes, delete round and its questions", type="primary"):
-                    st.session_state.pop(sure_round)
-                    with session() as s, s.begin():
-                        delete_round(s, user_id(), r.id)
-                    st.rerun()
+            if round_details.button(
+                "Delete round", key=f"del_round_{r.id}", icon=":material/delete:"
+            ):
+                _confirm_delete(
+                    f"the round **{r.name or 'Round'}** and its questions", _delete_round, r.id
+                )
 
             mock, real = st.tabs(
                 [":material/fitness_center: Practice", ":material/assignment: Real questions asked"]
@@ -664,7 +735,7 @@ with company:
                 ):
                     with session() as s, s.begin():
                         added = add_practice(s, user_id(), row.id, r.id, picks)
-                    st.session_state.pop(f"picks_{r.id}", None)
+                    _next_run(f"picks_{r.id}", [])
                     _flash(f"Added {added} question(s).")
                     st.rerun()
                 with session() as s:
