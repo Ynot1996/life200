@@ -90,11 +90,12 @@ def _open_question(at: AppTest) -> str:
 
 
 def _pick_or_type(at: AppTest, key: str, text: str) -> None:
-    """AppTest only sends known options, so list typed text as one first."""
-    box = at.selectbox(key=key)
-    if text not in box.options:
-        box.options.append(text)
-    box.set_value(text).run()
+    """AppTest only sends known options, so list typed text as one first, in every box."""
+    at.selectbox(key=key).set_value(text)
+    for box in at.selectbox:
+        if isinstance(box.value, str) and box.value not in box.options:
+            box.options.append(box.value)
+    at.run()
     assert not at.exception
 
 
@@ -171,6 +172,29 @@ def test_one_box_adds_common_and_new_questions(
     assert saved == {QUESTION: "", "Why should we hire you?": "Because", "My own question?": ""}
 
 
+def test_the_category_can_be_chosen_or_created_when_adding(
+    page: AppTest, db_session: Session, user: UserRow, interview: InterviewRow
+) -> None:
+    round_id = list_rounds(db_session, user.id, interview.id)[0].id
+    prefix = f"i{interview.id}r{round_id}practice"
+    assert page.selectbox(key=f"nc_{prefix}").value == "Other"
+    _pick_or_type(page, f"nq_{prefix}", "Mine?")
+    _pick_or_type(page, f"nq_{prefix}", "Why should we hire you?")
+    _pick_or_type(page, f"nc_{prefix}", "SQL")  # a new category
+    _pick_or_type(page, f"nq_{prefix}", "What is a join?")
+    _pick_or_type(page, f"nq_{prefix}", "Walk me through your CV.")
+
+    db_session.expire_all()
+    saved = {a.question: a.category for a in list_answers(db_session, user.id, interview.id)}
+    assert saved == {
+        QUESTION: "About you",
+        "Mine?": "Other",
+        "Why should we hire you?": "Motivation",
+        "What is a join?": "SQL",
+        "Walk me through your CV.": "SQL",
+    }
+
+
 def test_search_looks_in_questions_and_answers(
     page: AppTest, db_session: Session, user: UserRow
 ) -> None:
@@ -223,7 +247,6 @@ def test_deleting_an_interview_asks_first_and_can_be_cancelled(
     page: AppTest, db_session: Session, user: UserRow, interview: InterviewRow
 ) -> None:
     def ask() -> None:
-        page.button(key=f"details_btn_{interview.id}").click().run()
         page.button(key=f"del_interview_{interview.id}").click().run()
 
     ask()
@@ -234,6 +257,24 @@ def test_deleting_an_interview_asks_first_and_can_be_cancelled(
     ask()
     page.button(key="confirm_delete").click().run()
     assert list_interviews(db_session, user.id) == []
+
+
+def test_the_first_round_can_be_named_when_creating(
+    page: AppTest, db_session: Session, user: UserRow
+) -> None:
+    page.selectbox(key="pick_interview").select_index(0).run()
+    assert page.selectbox(key="first_round").value == "HR / recruiter screen"
+    # A form sends its values only with the submit button, so set them all, then submit.
+    next(t for t in page.text_input if t.label == "Company *").set_value("Beta")
+    next(t for t in page.text_input if t.label == "Role *").set_value("Engineer")
+    page.selectbox(key="first_round").options.append("Online test")
+    page.selectbox(key="first_round").set_value("Online test")
+    next(b for b in page.button if b.label == "Create interview").click().run()
+    assert not page.exception
+
+    db_session.expire_all()
+    beta = next(i for i in list_interviews(db_session, user.id) if i.company == "Beta")
+    assert [r.name for r in list_rounds(db_session, user.id, beta.id)] == ["Online test"]
 
 
 def test_deleting_a_round_removes_that_round_only(
