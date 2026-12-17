@@ -482,6 +482,9 @@ def _add_question(
 ) -> None:
     """Runs as soon as a question is picked or typed, then empties the box for the next one."""
     question = str(st.session_state.get(box) or "").strip()
+    picked = str(st.session_state.get(f"nc_{prefix}") or "").strip() or OTHER
+    # Left on Other, a common question keeps its usual category.
+    category = None if picked == OTHER else picked
     st.session_state[box] = None
     if not question:
         return
@@ -491,27 +494,46 @@ def _add_question(
     with session() as s, s.begin():
         if interview_id is not None and kind == PRACTICE:
             add_practice(s, user_id(), interview_id, round_id, [question])
-        else:
-            save_answer(s, user_id(), interview_id, question, round_id=round_id, kind=kind)
+        saved = save_answer(
+            s, user_id(), interview_id, question, category=category, round_id=round_id, kind=kind
+        )
+        added_to = saved.category
     for key in [k for k in st.session_state if str(k).startswith(f"cat_open_{prefix}_")]:
         st.session_state[key] = True  # so the new question is in view
-    _flash("Question added.")
+    _flash(f"Added to {added_to}.")
 
 
 def _add_box(
-    items: list[Item], prefix: str, interview: InterviewRow | None, round_id: int | None, kind: str
+    items: list[Item],
+    categories: list[str],
+    prefix: str,
+    interview: InterviewRow | None,
+    round_id: int | None,
+    kind: str,
 ) -> None:
-    """One box to pick a common question or type a new one."""
+    """A category, then one box to pick a common question or type a new one. The category comes
+    first because the question is added as soon as it is entered."""
+    st.selectbox(
+        "Category (or type a new one)",
+        categories,
+        index=categories.index(OTHER),
+        key=f"nc_{prefix}",
+        placeholder="Category",
+        icon=":material/label:",
+        accept_new_options=True,
+        filter_mode="contains",
+        width=230,
+    )
     have = {i.question.casefold() for i in items}
     options: list[str] = []
-    hint = "Add a question: type it and press Enter"
+    hint = "Type it and press Enter"
     if interview is not None:
         with session() as s:
             own = [a.question for a in list_answers(s, user_id(), None)]
         options = [q for q in dict.fromkeys([*GENERAL_QUESTIONS, *own]) if q.casefold() not in have]
-        hint = "Add a question: pick a common one, or type your own and press Enter"
+        hint = "Pick a common one, or type your own and press Enter"
         if kind == REAL:
-            hint = "Add a question they asked: pick a common one, or type it and press Enter"
+            hint = "What did they ask? Pick a common one, or type it and press Enter"
     box = f"nq_{prefix}"
     st.selectbox(
         "Add a question",
@@ -520,7 +542,6 @@ def _add_box(
         key=box,
         placeholder=hint,
         icon=":material/add:",
-        label_visibility="collapsed",
         accept_new_options=True,
         filter_mode="contains",
         on_change=_add_question,
@@ -586,8 +607,8 @@ def _questions(
     used = {i.category for i in items}
     categories = [*DEFAULT_QUESTIONS, *sorted(used - set(DEFAULT_QUESTIONS) - {OTHER}), OTHER]
     prefix = f"i{interview.id}r{round_id}{kind}" if interview else "g"
-    with st.container(horizontal=True, vertical_alignment="center"):
-        _add_box(items, prefix, interview, round_id, kind)
+    with st.container(horizontal=True, vertical_alignment="bottom"):
+        _add_box(items, categories, prefix, interview, round_id, kind)
         suggest = (
             interview is not None
             and kind == PRACTICE
@@ -721,16 +742,6 @@ def _interview_dialog(row: InterviewRow) -> None:
             args=(row.id,),
         ):
             st.rerun()
-    what = f"the interview **{row.company or '(untitled)'}**, its rounds and questions"
-    if st.button(
-        "Delete this interview",
-        key=f"del_interview_{row.id}",
-        type="tertiary",
-        icon=":material/delete:",
-        on_click=_ask_delete,
-        args=(what, _delete_interview, row.id),
-    ):
-        st.rerun()
 
 
 def _save_round(interview_id: int, round_id: int) -> None:
@@ -786,6 +797,19 @@ def _round_dialog(r: InterviewRoundRow) -> None:
         st.rerun()
 
 
+def _round_name_box(label: str, key: str, default: int = 0) -> str:
+    """Pick a usual round name, or type your own."""
+    picked = st.selectbox(
+        f"{label} (or type your own)",
+        ROUND_NAMES,
+        index=default,
+        key=key,
+        accept_new_options=True,
+        filter_mode="contains",
+    )
+    return str(picked or "").strip() or "Round"
+
+
 if "_ask" in st.session_state:
     _confirm_delete(*st.session_state.pop("_ask"))
 
@@ -834,6 +858,7 @@ with company:
             c1, c2 = st.columns(2)
             company_name = c1.text_input("Company *", job.company or "" if job else "")
             role = c2.text_input("Role *", job.title if job else "")
+            first_round = _round_name_box("First round", "first_round")
             with st.expander("Job description (optional, makes answers fit the role)"):
                 jd = st.text_area(
                     "Job description",
@@ -854,7 +879,7 @@ with company:
                             role=role.strip(),
                             job_description=jd,
                         )
-                        save_round(s, user_id(), new.id, name=ROUND_NAMES[0])
+                        save_round(s, user_id(), new.id, name=first_round)
                         st.session_state["new_interview"] = new.id
                     st.rerun()
         st.stop()
@@ -869,6 +894,17 @@ with company:
 
     if top.button("Job and notes", key=f"details_btn_{row.id}", icon=":material/description:"):
         _interview_dialog(row)
+    if top.button(
+        "",
+        key=f"del_interview_{row.id}",
+        icon=":material/delete:",
+        help="Delete this interview",
+    ):
+        _confirm_delete(
+            f"the interview **{names[row.id]}**, its rounds and questions",
+            _delete_interview,
+            row.id,
+        )
 
     def _when(r: InterviewRoundRow) -> str:
         if r.on is None:
@@ -884,12 +920,11 @@ with company:
 
     with tabs[-1], st.form("add_round", clear_on_submit=True):
         c1, c2, c3 = st.columns([2, 1, 1])
-        kind_of = c1.selectbox("Round", [*ROUND_NAMES, "Other (type below)"])
-        other_name = c1.text_input("Name", placeholder="e.g. Case study with the team")
+        with c1:
+            name = _round_name_box("Round", f"new_round_{row.id}", default=1)
         day = c2.date_input("Date (optional)", value=None)
         at = c3.time_input("Time (optional)", value=None, step=900)
         if st.form_submit_button("Add round", type="primary"):
-            name = other_name.strip() or (kind_of if kind_of in ROUND_NAMES else "Round")
             with session() as s, s.begin():
                 save_round(s, user_id(), row.id, name=name, on=day, at=at)
             st.rerun()
