@@ -2,9 +2,11 @@
 
 from collections.abc import Callable
 from dataclasses import dataclass, field
+from datetime import date
 from html import escape
 from typing import Any
 
+import pandas as pd
 import streamlit as st
 
 from life200.core.config import get_settings
@@ -707,7 +709,7 @@ def _suggest_flow(row: InterviewRow, round_id: int, pressed: bool, likely: int) 
 
 
 def _save_interview(interview_id: int) -> None:
-    names = ("company", "role", "job_description", "notes")
+    names = ("company", "role", "job_description", "notes", "applied_on")
     with session() as s, s.begin():
         save_interview(
             s,
@@ -724,6 +726,9 @@ def _interview_dialog(row: InterviewRow) -> None:
         c1, c2 = st.columns(2)
         c1.text_input("Company", row.company, key=f"d_company_{row.id}")
         c2.text_input("Role", row.role, key=f"d_role_{row.id}")
+        st.date_input(
+            "Applied on", row.applied_on, key=f"d_applied_on_{row.id}", format="DD/MM/YYYY"
+        )
         st.text_area(
             "Job description", row.job_description, height=320, key=f"d_job_description_{row.id}"
         )
@@ -797,6 +802,14 @@ def _round_dialog(r: InterviewRoundRow) -> None:
         st.rerun()
 
 
+def _applied_day(apps: pd.DataFrame, job_id: object) -> date | None:
+    """The day the user applied to this job in Life200, if they did."""
+    if job_id is None:
+        return None
+    applied = apps.loc[apps["Job id"] == job_id, "Applied"]
+    return None if applied.empty or pd.isna(applied.iloc[0]) else applied.iloc[0].date()
+
+
 def _round_name_box(label: str, key: str, default: int = 0) -> str:
     """Pick a usual round name, or type your own."""
     picked = st.selectbox(
@@ -813,7 +826,10 @@ def _round_name_box(label: str, key: str, default: int = 0) -> str:
 if "_ask" in st.session_state:
     _confirm_delete(*st.session_state.pop("_ask"))
 
-general, company = st.tabs(["Common questions", "My interviews"])
+# The Schedule page sets this to open one interview here.
+general, company = st.tabs(
+    ["Common questions", "My interviews"], default=st.session_state.get("interview_tab")
+)
 
 with general:
     _questions(None, with_defaults=True)
@@ -858,7 +874,14 @@ with company:
             c1, c2 = st.columns(2)
             company_name = c1.text_input("Company *", job.company or "" if job else "")
             role = c2.text_input("Role *", job.title if job else "")
-            first_round = _round_name_box("First round", "first_round")
+            c1, c2 = st.columns(2)
+            with c1:
+                first_round = _round_name_box("First round", "first_round")
+            applied_on = c2.date_input(
+                "Applied on (optional, shows on Schedule)",
+                _applied_day(apps, pick),
+                format="DD/MM/YYYY",
+            )
             with st.expander("Job description (optional, makes answers fit the role)"):
                 jd = st.text_area(
                     "Job description",
@@ -878,6 +901,7 @@ with company:
                             company=company_name.strip(),
                             role=role.strip(),
                             job_description=jd,
+                            applied_on=applied_on,
                         )
                         save_round(s, user_id(), new.id, name=first_round)
                         st.session_state["new_interview"] = new.id

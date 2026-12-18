@@ -183,6 +183,7 @@ class InterviewRow(Base):
     job_description: Mapped[str] = mapped_column(Text, default="")
     when: Mapped[str] = mapped_column(Text, default="")  # free text, e.g. "Tue 2 Dec 10:00"
     notes: Mapped[str] = mapped_column(Text, default="")  # interviewers, format, research
+    applied_on: Mapped[date | None] = mapped_column(Date)  # when the user applied, if known
     created_at: Mapped[datetime] = mapped_column(DateTime(timezone=True), server_default=func.now())
 
 
