@@ -4,7 +4,9 @@ import pandas as pd
 import streamlit as st
 from sqlalchemy.orm import Session
 
+from life200.core.config import get_settings
 from life200.db.session import get_engine, get_sessionmaker
+from life200.services import tailor
 from life200.services.jobs_view import load_jobs
 
 SPONSOR_LABELS = {
@@ -51,6 +53,35 @@ def session() -> Session:
 def user_id() -> int:
     uid: int = st.session_state["user_id"]
     return uid
+
+
+AI_OFF = (
+    "AI writing is invite-only on the public demo, so it stays free. "
+    "Everything else works: write your own answers, track applications and interviews."
+)
+
+
+def ai_allowed() -> bool:
+    """Whether the signed-in user may use the AI (the public demo keeps it to invited emails)."""
+    return get_settings().ai_allowed_for(
+        str(st.session_state.get("email", "")), bool(st.session_state.get("is_admin"))
+    )
+
+
+def ai_models() -> list[str]:
+    """The AI models this user may pick; empty when the AI is off for them or not set up."""
+    return tailor.model_choices(get_settings()) if ai_allowed() else []
+
+
+def ai_writer(model: str | None = None, *, quick: bool = False) -> tuple[tailor.Writer, str] | None:
+    """An AI writer for this user, or None when the AI is off for them or not set up."""
+    if not ai_allowed():
+        return None
+    return tailor.writer_from_settings(get_settings(), model, quick=quick)
+
+
+def ai_off_reason() -> str:
+    return AI_OFF if not ai_allowed() else "AI is not set up: add a Gemini API key."
 
 
 def _has(df: pd.DataFrame, flag: str) -> pd.Series:

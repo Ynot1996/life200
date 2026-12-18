@@ -40,8 +40,14 @@ from life200.services.interview import (
     suggest_questions,
 )
 from life200.services.life_store import load_profile
-from life200.services.tailor import TailorError, model_choices, writer_from_settings
-from life200.ui.common import session, user_id
+from life200.services.tailor import TailorError
+from life200.ui.common import (
+    ai_models,
+    ai_off_reason,
+    ai_writer,
+    session,
+    user_id,
+)
 
 AUTO = "Automatic (fastest free model)"
 SEARCH_FROM = 6  # fewer questions than this are quicker to read than to search
@@ -60,7 +66,7 @@ st.html(
 settings = get_settings()
 with session() as s:
     profile = load_profile(s, user_id())
-models = model_choices(settings)
+models = ai_models()
 
 # Widgets can only be changed before they are drawn, so changes wait here for the next run.
 for _key, _value in st.session_state.pop("_next", {}).items():
@@ -194,7 +200,7 @@ def _generate(item: Item, interview: InterviewRow | None, key: str, base: str) -
     count = int(st.session_state.get(f"g_n_{key}", 1))
     length = str(st.session_state.get(f"g_len_{key}", "Medium"))
     wishes = str(st.session_state.get(f"g_ask_{key}", ""))
-    found = writer_from_settings(settings, _model(), quick=True)
+    found = ai_writer(_model(), quick=True)
     assert found is not None
     write, label = found
     with st.spinner(f"Writing {count} version(s) with {label}…"):
@@ -340,7 +346,7 @@ def _write_with_ai(item: Item, interview: InterviewRow | None, key: str, text: s
         "Write with AI",
         icon=":material/auto_awesome:",
         disabled=not models,
-        help=None if models else "AI is not set up: add a Gemini API key.",
+        help=None if models else ai_off_reason(),
         key=_popover_key(f"ai_pop_{key}"),
         on_change="rerun",
     ):
@@ -618,6 +624,7 @@ def _questions(
                 "Suggest from job description",
                 key=f"suggest_{round_id}",
                 disabled=not models,
+                help=None if models else ai_off_reason(),
                 icon=":material/lightbulb:",
             )
         )
@@ -667,7 +674,7 @@ def _questions(
 
 
 def _suggest(row: InterviewRow, round_id: int) -> None:
-    found_writer = writer_from_settings(settings, _model(), quick=True)
+    found_writer = ai_writer(_model(), quick=True)
     assert found_writer is not None
     write, wlabel = found_writer
     with st.spinner(f"Reading the job description with {wlabel}…"):

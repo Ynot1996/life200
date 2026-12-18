@@ -1,16 +1,18 @@
 import streamlit as st
 
-from life200.core.config import get_settings
 from life200.services.ai_costs import record
 from life200.services.applications import get_application, save_draft, set_status
 from life200.services.documents import markdown_to_docx
 from life200.services.life_store import load_profile
 from life200.services.matching import rank_jobs
-from life200.services.tailor import TailorError, tailor, writer_from_settings
+from life200.services.tailor import TailorError, tailor
 from life200.ui.common import (
+    AI_OFF,
     MARKETS,
     SOURCE_CREDIT,
     SPONSOR_LABELS,
+    ai_allowed,
+    ai_writer,
     junior_jobs,
     market_filters,
     notes_text,
@@ -80,7 +82,7 @@ with session() as s:
     app = get_application(s, user_id(), job_id)
     draft = (app.cv, app.cover_letter, list(app.warnings), app.status) if app else None
 
-writer = writer_from_settings(get_settings())
+writer = ai_writer()
 if st.button("✍️ Tailor CV and cover letter", type="primary", disabled=writer is None):
     assert writer is not None
     write, model = writer
@@ -100,7 +102,11 @@ if st.button("✍️ Tailor CV and cover letter", type="primary", disabled=write
             record(s, user_id(), "tailor", result.usage, job_id=job_id)
     st.rerun()
 if writer is None:
-    st.info("Set LIFE200_GEMINI_API_KEY or LIFE200_ANTHROPIC_API_KEY in .env to write CVs.")
+    st.info(
+        AI_OFF
+        if not ai_allowed()
+        else "Set LIFE200_GEMINI_API_KEY or LIFE200_ANTHROPIC_API_KEY in .env to write CVs."
+    )
 
 if draft:
     cv, letter, warnings, status = draft

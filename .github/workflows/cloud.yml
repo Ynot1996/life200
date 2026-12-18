@@ -1,0 +1,57 @@
+name: Cloud database
+
+# Keeps the public site's database up to date:
+# - after every merge to main, apply new migrations;
+# - every morning, fetch new jobs and the latest sponsor register.
+# Needs repository secrets: LIFE200_DATABASE_URL, LIFE200_ADZUNA_APP_ID,
+# LIFE200_ADZUNA_APP_KEY and (for Taiwan) LIFE200_JOOBLE_TW_KEY.
+
+on:
+  push:
+    branches: [main]
+    paths: ["backend/migrations/**", "backend/src/life200/db/**"]
+  schedule:
+    - cron: "15 5 * * *" # 05:15 UTC daily
+  workflow_dispatch:
+
+concurrency:
+  group: cloud-database
+  cancel-in-progress: false
+
+jobs:
+  update:
+    runs-on: ubuntu-latest
+    timeout-minutes: 45
+    defaults:
+      run:
+        working-directory: backend
+    env:
+      LIFE200_ENV: prod
+      LIFE200_DATABASE_URL: ${{ secrets.LIFE200_DATABASE_URL }}
+      LIFE200_ADZUNA_APP_ID: ${{ secrets.LIFE200_ADZUNA_APP_ID }}
+      LIFE200_ADZUNA_APP_KEY: ${{ secrets.LIFE200_ADZUNA_APP_KEY }}
+      LIFE200_JOOBLE_TW_KEY: ${{ secrets.LIFE200_JOOBLE_TW_KEY }}
+    steps:
+      - name: Stop if the cloud database is not set up
+        id: ready
+        working-directory: .  # before checkout, backend/ does not exist yet
+        run: |
+          if [ -z "$LIFE200_DATABASE_URL" ]; then
+            echo "No LIFE200_DATABASE_URL secret yet: nothing to do."
+            echo "go=false" >> "$GITHUB_OUTPUT"
+          else
+            echo "go=true" >> "$GITHUB_OUTPUT"
+          fi
+      - uses: actions/checkout@v4
+        if: steps.ready.outputs.go == 'true'
+      - uses: astral-sh/setup-uv@v5
+        if: steps.ready.outputs.go == 'true'
+      - name: Install
+        if: steps.ready.outputs.go == 'true'
+        run: uv sync --frozen --no-dev
+      - name: Apply migrations
+        if: steps.ready.outputs.go == 'true'
+        run: uv run --no-dev alembic upgrade head
+      - name: Fetch jobs and sponsors
+        if: steps.ready.outputs.go == 'true' && github.event_name != 'push'
+        run: uv run --no-dev python -m life200.cli refresh

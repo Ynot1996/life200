@@ -37,6 +37,10 @@ def sign_in_page() -> None:
         "Free account: save your profile once, get jobs matched to you, and a tailored CV and "
         "cover letter for each one in a minute. Track every application in one place."
     )
+    st.caption(
+        "We keep your profile and applications in Life200's database and use only your name "
+        "and email from Google. AI writing is invite-only for now."
+    )
     if google_configured():
         if st.button("Continue with Google", type="primary", icon=":material/login:"):
             st.login("google")
