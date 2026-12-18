@@ -1,6 +1,6 @@
 """Track which jobs a user is applying to, with the tailored documents."""
 
-from datetime import UTC, datetime
+from datetime import UTC, date, datetime, time
 
 import pandas as pd
 from sqlalchemy import select
@@ -43,6 +43,14 @@ def set_status(session: Session, user_id: int, job_id: int, status: str) -> Appl
         app.applied_at = datetime.now(UTC)
     session.flush()
     return app
+
+
+def set_applied_on(session: Session, user_id: int, job_id: int, day: date | None) -> None:
+    """Correct the day the user applied (kept as midday UTC, so it shows on that day)."""
+    app = get_application(session, user_id, job_id)
+    if app is not None:
+        app.applied_at = None if day is None else datetime.combine(day, time(12), UTC)
+        session.flush()
 
 
 def list_applications(session: Session, user_id: int) -> pd.DataFrame:

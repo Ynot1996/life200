@@ -9,8 +9,8 @@ from streamlit.testing.v1 import AppTest
 
 import life200
 from life200.db.models import JobPostingRow, UserRow
-from life200.services.applications import set_status
-from life200.services.interview import save_interview, save_round
+from life200.services.applications import get_application, set_status
+from life200.services.interview import list_interviews, list_rounds, save_interview, save_round
 from life200.services.schedule import APPLIED, INTERVIEW, events
 from life200.ui import common
 
@@ -81,6 +81,15 @@ def _page(db_session: Session, user: UserRow, monkeypatch: pytest.MonkeyPatch) -
     return at
 
 
+def _cell(at: AppTest, day: date) -> str:
+    """The calendar cell of one day."""
+    return next(
+        h.proto.body
+        for h in at.get("html")
+        if f'<span class="wd">{day:%a} </span>{day.day}<' in h.proto.body
+    )
+
+
 def test_page_shows_the_month_and_whats_coming_up(
     db_session: Session, user: UserRow, monkeypatch: pytest.MonkeyPatch
 ) -> None:
@@ -91,14 +100,97 @@ def test_page_shows_the_month_and_whats_coming_up(
     at = _page(db_session, user, monkeypatch)
 
     assert [m.value for m in at.metric] == ["1", "1", "1", "1"]
-    assert any("Final" in m.value and "Acme" in m.value for m in at.markdown)
-    calendar = next(h for h in at.get("html") if 'class="cal"' in h.proto.body)
-    assert "Applied · Acme &lt;b&gt;" in calendar.proto.body  # escaped
-    assert "09:00 Acme &lt;b&gt; · Final" in calendar.proto.body
+    assert any("Final" in b.label and "Acme" in b.label for b in at.button)
+    cell = _cell(at, today)
+    assert "Applied · Acme &lt;b&gt;" in cell  # escaped
+    assert "09:00 Acme &lt;b&gt; · Final" in cell
 
     at.button(key="next_month").click().run()
     assert at.session_state["schedule_month"] != today.replace(day=1)
     assert any(b.label == "Today" for b in at.button)
+
+
+@pytest.fixture
+def busy_day(db_session: Session, user: UserRow) -> date:
+    """Two interviews on one day this month, one also applied that day."""
+    day = date.today().replace(day=15)
+    one = save_interview(db_session, user.id, None, company="Acme", role="Analyst")
+    save_round(db_session, user.id, one.id, name="HR", on=day, at=time(10, 0))
+    two = save_interview(db_session, user.id, None, company="Beta", role="Dev", applied_on=day)
+    save_round(db_session, user.id, two.id, name="Technical", on=day, at=time(15, 0))
+    return day
+
+
+def test_clicking_a_busy_day_lists_it_then_shows_the_one_picked(
+    db_session: Session, user: UserRow, busy_day: date, monkeypatch: pytest.MonkeyPatch
+) -> None:
+    at = _page(db_session, user, monkeypatch)
+    at.button(key=f"day_{busy_day:%Y%m%d}").click().run()
+
+    picks = [b.label for b in at.button if b.key and b.key.startswith("pick_")]
+    assert len(picks) == 3
+    assert "Applied" in picks[0]  # applied days have no time, so they come first
+    assert "HR" in picks[1]
+    assert "Technical" in picks[2]
+
+    at.button(key="pick_2").click().run()
+    assert at.text_input(key=next(k for k in _keys(at) if k.startswith("s_name_"))).value == (
+        "Technical"
+    )
+    at.button(key="back").click().run()
+    assert any(b.key == "pick_0" for b in at.button)
+
+
+def test_details_can_be_edited_and_saved(
+    db_session: Session, user: UserRow, busy_day: date, monkeypatch: pytest.MonkeyPatch
+) -> None:
+    at = _page(db_session, user, monkeypatch)
+    at.button(key=f"day_{busy_day:%Y%m%d}").click().run()
+    at.button(key="pick_1").click().run()
+    key = next(k for k in _keys(at) if k.startswith("s_name_")).removeprefix("s_name_")
+
+    at.text_input(key=f"s_name_{key}").set_value("Phone screen")
+    at.time_input(key=f"s_at_{key}").set_value(time(11, 30))
+    at.selectbox(key=f"s_status_{key}").set_value("passed")
+    at.date_input(key=f"s_applied_{key}").set_value(date(2026, 11, 1))
+    at.text_area(key=f"s_notes_{key}").set_value("Went well")
+    at.button(key=f"FormSubmitter:s_round_{key}-Save").click().run()
+    assert not at.exception
+
+    assert "schedule_open" not in at.session_state
+    acme = next(i for i in list_interviews(db_session, user.id) if i.company == "Acme")
+    saved = list_rounds(db_session, user.id, acme.id)[0]
+    assert (saved.name, saved.at, saved.status, saved.notes) == (
+        "Phone screen",
+        time(11, 30),
+        "passed",
+        "Went well",
+    )
+    assert acme.applied_on == date(2026, 11, 1)
+
+
+def test_an_application_made_in_life200_can_be_corrected(
+    db_session: Session, user: UserRow, monkeypatch: pytest.MonkeyPatch
+) -> None:
+    job = _job(db_session, "Gamma")
+    set_status(db_session, user.id, job.id, "applied")
+    at = _page(db_session, user, monkeypatch)
+    at.button(key=f"day_{date.today():%Y%m%d}").click().run()
+
+    at.selectbox(key=f"s_status_j{job.id}").set_value("interview")
+    at.date_input(key=f"s_applied_j{job.id}").set_value(date(2026, 12, 2))
+    at.button(key=f"FormSubmitter:s_app_j{job.id}-Save").click().run()
+    assert not at.exception
+
+    app = get_application(db_session, user.id, job.id)
+    assert app is not None
+    assert app.status == "interview"
+    assert app.applied_at is not None
+    assert app.applied_at.date() == date(2026, 12, 2)
+
+
+def _keys(at: AppTest) -> set[str]:
+    return {w.key for w in at.text_input if w.key}
 
 
 def test_empty_schedule_explains_how_to_fill_it(
