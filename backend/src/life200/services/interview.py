@@ -178,13 +178,13 @@ def get_interview(session: Session, user_id: int, interview_id: int) -> Intervie
 
 
 def save_interview(
-    session: Session, user_id: int, interview_id: int | None, **fields: str
+    session: Session, user_id: int, interview_id: int | None, **fields: Any
 ) -> InterviewRow:
     row = get_interview(session, user_id, interview_id) if interview_id else None
     if row is None:
         row = InterviewRow(user_id=user_id)
         session.add(row)
-    for name in ("company", "role", "job_description", "when", "notes"):
+    for name in ("company", "role", "job_description", "when", "notes", "applied_on"):
         if name in fields:
             setattr(row, name, fields[name])
     session.flush()

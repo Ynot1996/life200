@@ -75,6 +75,7 @@ if signed_in:
         find_jobs,
         st.Page("views/life.py", title="My profile", icon=":material/badge:"),
         st.Page("views/tracker.py", title="My applications", icon=":material/view_kanban:"),
+        st.Page("views/schedule.py", title="Schedule", icon=":material/calendar_month:"),
         st.Page("views/interview.py", title="Interview prep", icon=":material/record_voice_over:"),
     ]
     if st.session_state.get("is_admin"):
