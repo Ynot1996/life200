@@ -2,7 +2,7 @@ WHAT ?= junior software engineer
 WHERE ?= London
 PAGES ?= 1
 
-.PHONY: up down install dev app admin refresh sponsors migrate fetch test lint fmt typecheck check
+.PHONY: up down install dev app admin refresh sponsors migrate fetch test lint fmt typecheck check requirements
 
 up:          ## Start Postgres + Redis
 	docker compose up -d
@@ -33,3 +33,6 @@ fmt:
 typecheck:
 	cd backend && uv run mypy src
 check: lint typecheck test   ## What CI runs
+requirements:  ## Rewrite requirements.txt (Streamlit Cloud installs from it) from uv.lock
+	cd backend && uv export --frozen --no-dev --no-hashes --no-emit-project --no-header \
+		-o ../requirements.txt -q && echo "./backend" >> ../requirements.txt

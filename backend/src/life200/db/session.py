@@ -14,7 +14,8 @@ from life200.core.config import get_settings
 
 @lru_cache
 def get_engine() -> Engine:
-    return create_engine(get_settings().database_url)
+    # A hosted database may sleep or drop idle connections: check each one before use.
+    return create_engine(get_settings().database_url, pool_pre_ping=True, pool_recycle=300)
 
 
 def get_sessionmaker() -> sessionmaker:  # type: ignore[type-arg]

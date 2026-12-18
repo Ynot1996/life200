@@ -288,3 +288,17 @@ def test_deleting_a_round_removes_that_round_only(
     db_session.expire_all()
     assert [r.name for r in list_rounds(db_session, user.id, interview.id)] == ["Second"]
     assert list_answers(db_session, user.id, interview.id) == []
+
+
+def test_ai_buttons_are_off_for_people_not_invited(
+    page: AppTest, monkeypatch: pytest.MonkeyPatch
+) -> None:
+    from life200.core.config import get_settings
+
+    monkeypatch.setattr(get_settings(), "ai_emails", "someone-else@example.com")
+    page.session_state["email"] = "page@example.com"
+    page.run()
+    assert not page.exception
+    suggest = [b for b in page.button if b.label == "Suggest from job description"]
+    assert suggest
+    assert all(b.disabled for b in suggest)

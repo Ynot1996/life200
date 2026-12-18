@@ -30,6 +30,9 @@ jobs:
       - uses: astral-sh/setup-uv@v5
       - name: Install dependencies
         run: uv sync --frozen
+      - name: requirements.txt matches uv.lock (Streamlit Cloud installs from it)
+        working-directory: .
+        run: make requirements && git diff --exit-code requirements.txt
       - name: Lint
         run: uv run ruff check . && uv run ruff format --check .
       - name: Type check

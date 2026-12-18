@@ -9,8 +9,14 @@ from life200.services.cv_import import import_cv, transcribe
 from life200.services.documents import UnsupportedDocumentError, read_document
 from life200.services.life_store import save_profile
 from life200.services.profile_review import ImportPlan, apply_plan, plan_import
-from life200.services.tailor import TailorError, writer_from_settings
-from life200.ui.common import session, user_id
+from life200.services.tailor import TailorError
+from life200.ui.common import (
+    AI_OFF,
+    ai_allowed,
+    ai_writer,
+    session,
+    user_id,
+)
 
 PLAN = "import_plan"
 SOURCE = "import_source"
@@ -24,9 +30,12 @@ CHOICES = {
 def start_import(name: str, data: bytes, current: LifeProfile) -> None:
     """Read the document with the AI and keep the result as a draft for review."""
     settings = get_settings()
-    writer = writer_from_settings(settings)
+    writer = ai_writer()
     if writer is None:
-        st.error("Reading documents needs an AI key (LIFE200_GEMINI_API_KEY) in .env.")
+        st.error(
+            "Reading documents needs the AI. "
+            + (AI_OFF if not ai_allowed() else "Add LIFE200_GEMINI_API_KEY to .env.")
+        )
         return
     write, model = writer
     try:

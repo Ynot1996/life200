@@ -37,6 +37,25 @@ class Settings(BaseSettings):
         "gemini-3.7-flash,gemini-3.5-flash,gemini-3.5-flash-lite,gemini-3.1-flash-lite"
     )
 
+    # Who may use the AI (it costs quota). Unset: everyone, as on a laptop. On the public
+    # site set a comma-separated list of emails; admins are always allowed.
+    ai_emails: str | None = None
+
+    def ai_allowed_for(self, email: str, is_admin: bool = False) -> bool:
+        if self.ai_emails is None or is_admin:
+            return True
+        allowed = {e.strip().casefold() for e in self.ai_emails.split(",") if e.strip()}
+        return email.strip().casefold() in allowed
+
+    @field_validator("database_url")
+    @classmethod
+    def _use_psycopg(cls, value: str) -> str:
+        """Hosted Postgres (Neon) gives postgresql:// URLs; SQLAlchemy needs the driver named."""
+        for plain in ("postgres://", "postgresql://"):
+            if value.startswith(plain):
+                return "postgresql+psycopg://" + value.removeprefix(plain)
+        return value
+
     @field_validator("*", mode="before")
     @classmethod
     def _blank_is_missing(cls, value: object) -> object:

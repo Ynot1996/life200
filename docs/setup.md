@@ -26,7 +26,7 @@ Set these in `.env`, which is git-ignored.
    the client ID, client secret and a random cookie secret, then restart the app.
 
 A deployed app needs its public address added as a second redirect URI, and `redirect_uri` in
-its secrets set to the same address.
+its secrets set to the same address. See [deploy.md](deploy.md).
 
 ## Admin account
 
