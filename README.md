@@ -17,7 +17,8 @@ sign in with Google for the rest. AI writing is invite-only on the demo.
 - **Profile:** import a CV, review each extracted item before it is saved, and undo changes.
 - **Matching:** jobs ranked against the user's profile with TF-IDF.
 - **Tailored documents:** an editable CV and cover letter for each job, with Word export.
-- **Interview prep:** question bank, interview rounds and AI-drafted answers with versions.
+- **Interview prep:** question bank by category, interview rounds, real questions asked, and
+  AI-drafted answers with versions.
 - **Application tracker:** every application and its status in one place.
 - **Schedule:** applied days and interview rounds on one calendar; click a day to see and edit
   its details.
@@ -36,6 +37,7 @@ every application themselves.
 | AI | Gemini API with model fallback; Claude API optional |
 | Job sources | Adzuna, Japan Dev, Jooble, UK Home Office sponsor register |
 | Quality | pytest, mypy (strict), Ruff, pre-commit, GitHub Actions |
+| Hosting | Streamlit Community Cloud, Neon Postgres, daily data refresh on GitHub Actions |
 
 ## Getting started
 
@@ -58,12 +60,13 @@ See [docs/setup.md](docs/setup.md) for API keys and Google sign-in.
 
 ```bash
 make check              # lint, type check and tests, with the database running
+make requirements       # after changing dependencies: regenerate requirements.txt for hosting
 ```
 
 ```
 backend/src/life200/
 ├── domain/      core models
-├── services/    business logic: matching, tailoring, interview prep, market rules
+├── services/    business logic: matching, tailoring, interview prep, schedule, market rules
 ├── sources/     job platforms and the sponsor register
 ├── db/          tables and sessions
 ├── ui/          Streamlit app
