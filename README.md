@@ -7,6 +7,9 @@ junior and intern roles in the UK, Singapore, Japan and Taiwan. It collects jobs
 sources, filters them by each market's visa and eligibility rules, and uses an LLM to draft
 tailored CVs, cover letters and interview answers from the user's own profile.
 
+**Live demo:** [life200.streamlit.app](https://life200.streamlit.app). Search is open to everyone;
+sign in with Google for the rest. AI writing is invite-only on the demo.
+
 ## Features
 
 - **Job search:** public, no account needed. Filters cover UK sponsor licences, Singapore
@@ -16,6 +19,8 @@ tailored CVs, cover letters and interview answers from the user's own profile.
 - **Tailored documents:** an editable CV and cover letter for each job, with Word export.
 - **Interview prep:** question bank, interview rounds and AI-drafted answers with versions.
 - **Application tracker:** every application and its status in one place.
+- **Schedule:** applied days and interview rounds on one calendar; click a day to see and edit
+  its details.
 
 The LLM is told to use only facts from the profile. A deterministic check then flags any
 number, email or link in a draft that is not in the source material. Users review and submit
@@ -69,5 +74,6 @@ backend/src/life200/
 ## Documentation
 
 - [Setup](docs/setup.md)
+- [Deploy](docs/deploy.md)
 - [Architecture](docs/architecture.md)
 - [Roadmap](ROADMAP.md)
