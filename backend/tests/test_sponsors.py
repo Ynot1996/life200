@@ -92,3 +92,20 @@ def test_load_jobs_returns_a_table(db_engine: Engine, adzuna_response: dict[str,
     finally:
         with db_engine.begin() as conn:
             conn.exec_driver_sql("TRUNCATE job_postings CASCADE")
+
+
+def test_bulk_load_keeps_every_field(db_session: Session) -> None:
+    sponsors = list(parse_register(REGISTER))
+    assert replace_register(db_session, sponsors, date(2026, 11, 19)) == len(sponsors)
+
+    rows = db_session.scalars(select(SponsorRow).order_by(SponsorRow.name)).all()
+    first = min(sponsors, key=lambda s: s.name)
+    assert (rows[0].name, rows[0].town, rows[0].county, rows[0].rating, rows[0].route) == (
+        first.name,
+        first.town,
+        first.county,
+        first.rating,
+        first.route,
+    )
+    assert rows[0].register_date == date(2026, 11, 19)
+    assert rows[0].name_key

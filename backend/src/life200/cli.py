@@ -11,6 +11,7 @@ import argparse
 import getpass
 import logging
 import sys
+import time
 from datetime import date
 
 import httpx
@@ -28,7 +29,7 @@ from life200.sources.adzuna import AdzunaClient, AdzunaError
 from life200.sources.japandev import JapanDevError
 from life200.sources.japandev import fetch_jobs as fetch_japan_dev
 from life200.sources.jooble import JoobleClient, JoobleError
-from life200.sources.sponsor_register import download_register
+from life200.sources.sponsor_register import download_register, latest_csv_url
 
 # The searches `refresh` runs, UK-wide in Adzuna's IT category. Adzuna requires every word to
 # match, so broad single words find far more than "junior software engineer". The seniority
@@ -72,12 +73,22 @@ def fetch(what: str, where: str, pages: int, max_days_old: int | None) -> int:
 
 
 def sponsors() -> int:
+    started = time.monotonic()
+    with get_sessionmaker()() as session:
+        stored = session.scalar(select(func.max(SponsorRow.register_date)))
     with httpx.Client(timeout=120) as http:
+        _, published = latest_csv_url(http)
+        if stored is not None and published <= stored:
+            print(f"Sponsor register is up to date (dated {stored}).")
+            return 0
         register, register_date = download_register(http)
     with get_sessionmaker()() as session, session.begin():
         count = replace_register(session, register, register_date)
         tag_jobs(session)
-    print(f"Loaded {count} licensed sponsors (register dated {register_date}).")
+    print(
+        f"Loaded {count} licensed sponsors (register dated {register_date}) "
+        f"in {time.monotonic() - started:.0f}s."
+    )
     return 0
 
 
@@ -149,9 +160,13 @@ def refresh(where: str | None, pages: int, max_days_old: int) -> int:
                 continue
             total_new += _save(jobs, f"tw {what!r}")
 
+    tagging = time.monotonic()
     with get_sessionmaker()() as session, session.begin():
         tagged = tag_jobs(session)
-    print(f"Done: {total_new} new jobs. {tagged} jobs in the database, all re-tagged.")
+    print(
+        f"Done: {total_new} new jobs. {tagged} jobs in the database, all re-tagged "
+        f"in {time.monotonic() - tagging:.0f}s."
+    )
     return 0
 
 
