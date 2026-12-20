@@ -50,6 +50,8 @@ def test_category_places_vague_titles() -> None:
     assert role_group("Graduate Engineer", "Engineering Jobs") == "engineering"
     assert role_group("Graduate Engineer", "IT Jobs") == "software"
     assert role_group("Graduate Programme", "Accounting & Finance Jobs") == "finance"
+    assert role_group("Junior Field Service Engineer", "Engineering Jobs") == "engineering"
+    assert role_group("Entry Level IT Field Engineer", "IT Jobs") == "support"
     # A clear title wins over the category.
     assert role_group("Junior Python Developer", "Engineering Jobs") == "software"
 
