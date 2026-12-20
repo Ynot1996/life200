@@ -1,0 +1,5 @@
+[client]
+# Visitors see only our own menu items (About, Report a problem) and the theme picker:
+# no Rerun, Clear cache, Print or Record screen. Streamlit Community Cloud runs the app from
+# the repository root, so it reads this file; locally `make app` reads backend/.streamlit/.
+toolbarMode = "minimal"

@@ -12,8 +12,21 @@ import streamlit as st
 from life200.services.auth import authenticate, sign_in_with_google
 from life200.ui.common import google_configured, session
 
+REPO = "https://github.com/Ynot1996/life200"
 st.set_page_config(
-    page_title="Life200 — junior jobs for international applicants", page_icon="🔎", layout="wide"
+    page_title="Life200 — junior jobs for international applicants",
+    page_icon="🔎",
+    layout="wide",
+    # Our own menu items. With toolbarMode "minimal" these, plus the theme picker, are all the
+    # menu shows.
+    menu_items={
+        "About": (
+            "**Life200** helps international applicants find junior and intern jobs in the UK, "
+            "Singapore, Japan and Taiwan, and prepare their applications and interviews.\n\n"
+            f"Like it? Support the project with a ⭐ on [GitHub]({REPO})."
+        ),
+        "Report a bug": f"{REPO}/issues/new",
+    },
 )
 
 
@@ -96,5 +109,6 @@ with st.sidebar:
             sign_out()
     else:
         st.caption("Searching is free. Sign in to save your profile and apply faster.")
+    st.caption(f"Like Life200? Support it with a [⭐ on GitHub]({REPO}).")
 
 st.navigation(pages).run()
