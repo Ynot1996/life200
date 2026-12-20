@@ -12,8 +12,7 @@ from life200.services.roles import ROLE_GROUPS
 from life200.ui.common import MARKETS
 
 KEY = "choices"
-OPEN_KEY = "welcome_open"
-FILTER_KEYS = ("f_markets", "f_sponsor", "f_roles")
+FILTER_KEYS = ("f_markets", "f_sponsor", "f_roles", "f_towns")
 VISA = {"yes": "Yes, I need a visa sponsor", "no": "No, I can already work there"}
 
 
@@ -79,7 +78,6 @@ def current() -> Choices | None:
 
 def save(choices: Choices) -> None:
     st.session_state[KEY] = choices
-    st.session_state[OPEN_KEY] = False
     for key in FILTER_KEYS:  # so the sidebar filters start again from the new choices
         st.session_state.pop(key, None)
     st.query_params.clear()
@@ -92,7 +90,7 @@ def welcome() -> None:
     st.title("Welcome to Life200")
     st.markdown(
         "Junior and intern jobs for international applicants. Three quick questions so we show "
-        "you the right jobs first. You can change them any time."
+        "you the right jobs first. You can change them any time in the sidebar."
     )
     with st.form("welcome", border=False):
         markets = st.pills(
