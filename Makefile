@@ -35,4 +35,4 @@ typecheck:
 check: lint typecheck test   ## What CI runs
 requirements:  ## Rewrite requirements.txt (Streamlit Cloud installs from it) from uv.lock
 	cd backend && uv export --frozen --no-dev --no-hashes --no-emit-project --no-header \
-		-o ../requirements.txt -q && echo "./backend" >> ../requirements.txt
+		-o ../requirements.txt -q && echo "-e ./backend" >> ../requirements.txt
