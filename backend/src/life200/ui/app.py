@@ -97,7 +97,7 @@ if signed_in:
     ]
     if st.session_state.get("is_admin"):
         pages.append(
-            st.Page("views/costs.py", title="AI costs (admin)", icon=":material/payments:")
+            st.Page("views/admin.py", title="Admin", icon=":material/admin_panel_settings:")
         )
 else:
     pages = [find_jobs, st.Page(sign_in_page, title="Sign in", icon=":material/login:")]
