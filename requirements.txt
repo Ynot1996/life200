@@ -256,4 +256,4 @@ websockets==17.4
     #   google-genai
     #   streamlit
     #   uvicorn
-./backend
+-e ./backend
