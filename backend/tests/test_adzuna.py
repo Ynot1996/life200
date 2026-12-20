@@ -79,6 +79,18 @@ def test_whole_uk_search_in_a_category(adzuna_response: dict[str, Any]) -> None:
     assert seen[0].url.params["category"] == "it-jobs"
 
 
+def test_any_word_search(adzuna_response: dict[str, Any]) -> None:
+    seen: list[httpx.Request] = []
+
+    def handler(request: httpx.Request) -> httpx.Response:
+        seen.append(request)
+        return httpx.Response(200, json=adzuna_response)
+
+    list(make_client(handler).search("junior graduate", category="hr-jobs", any_words=True))
+    assert seen[0].url.params["what_or"] == "junior graduate"
+    assert "what" not in seen[0].url.params
+
+
 def test_pauses_between_pages(monkeypatch: pytest.MonkeyPatch) -> None:
     full_page = {"results": [{"id": str(i), "title": "t", "redirect_url": "u"} for i in range(50)]}
     sleeps: list[float] = []

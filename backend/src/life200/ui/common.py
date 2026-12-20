@@ -31,7 +31,9 @@ def junior_jobs() -> pd.DataFrame:
     """Only junior and intern roles: everything unclear or senior is left out."""
     df = load_jobs(get_engine())
     df = df[df["Level"] == "junior"].reset_index(drop=True)
-    return df.assign(Type=df["Title"].map(role_group))
+    return df.assign(
+        Type=[role_group(t, c) for t, c in zip(df["Title"], df["Category"], strict=True)]
+    )
 
 
 def google_configured() -> bool:

@@ -77,7 +77,17 @@ st.dataframe(
         Market=view["Market"].map(MARKETS),
         Type=view["Type"].map(ROLE_GROUPS),
         Notes=view["Market notes"].map(notes_text),
-    ).drop(columns=["Description", "Register name", "Level", "Job id", "Flags", "Market notes"]),
+    ).drop(
+        columns=[
+            "Description",
+            "Register name",
+            "Level",
+            "Job id",
+            "Flags",
+            "Market notes",
+            "Category",
+        ]
+    ),
     hide_index=True,
     width="stretch",
     column_config={
