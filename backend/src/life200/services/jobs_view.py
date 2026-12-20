@@ -22,6 +22,7 @@ COLUMNS = {
     "salary_year": "Pay per year",
     "market_flags": "Flags",
     "market_notes": "Market notes",
+    "category": "Category",
     "source": "Source",
     "url": "Link",
     "description": "Description",

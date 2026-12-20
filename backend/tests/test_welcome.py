@@ -27,8 +27,16 @@ PAGE = Path(life200.__file__).parent / "ui" / "views" / "jobs.py"
         ("Junior QA Analyst", "qa"),
         ("Trainee Ai Engineer", "data"),
         ("Junior Data Engineer", "data"),
-        ("Credit Risk Management Internship", "business"),
+        ("Credit Risk Management Internship", "finance"),
+        ("Junior Accountant", "finance"),
+        ("Associate, Mobile (Android) Developer, Consumer Banking", "software"),
+        ("Jr. Mechanical Engineer - Manufacturing", "engineering"),
+        ("Marketing Intern (e-Comm)", "marketing"),
+        ("Graduate Nurse", "health"),
+        ("Sales Intern", "sales"),
+        ("Trainee Recruitment Consultant", "people"),
         ("Product Management Intern", "business"),
+        ("Workshop Assistant", "other"),
         ("新卒 エンジニア", "software"),
         ("Intern", "other"),
         (None, "other"),
@@ -36,6 +44,16 @@ PAGE = Path(life200.__file__).parent / "ui" / "views" / "jobs.py"
 )
 def test_role_group(title: str | None, group: str) -> None:
     assert role_group(title) == group
+
+
+def test_category_places_vague_titles() -> None:
+    assert role_group("Graduate Engineer", "Engineering Jobs") == "engineering"
+    assert role_group("Graduate Engineer", "IT Jobs") == "software"
+    assert role_group("Graduate Programme", "Accounting & Finance Jobs") == "finance"
+    assert role_group("Junior Field Service Engineer", "Engineering Jobs") == "engineering"
+    assert role_group("Entry Level IT Field Engineer", "IT Jobs") == "support"
+    # A clear title wins over the category.
+    assert role_group("Junior Python Developer", "Engineering Jobs") == "software"
 
 
 def test_choices_round_trip_through_the_address_bar() -> None:

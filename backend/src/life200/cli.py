@@ -36,6 +36,34 @@ from life200.sources.sponsor_register import download_register, latest_csv_url
 # tag then sorts out which jobs are truly junior. Each page of 50 costs one API call.
 DEFAULT_SEARCHES = ("junior", "graduate", "entry level", "trainee", "apprentice")
 CATEGORY = "it-jobs"
+# Other industries: one search per category for ads with ANY of these words, newest first.
+# Run daily, the newest INDUSTRY_PAGES pages hold that day's new jobs.
+JUNIOR_WORDS = "junior graduate trainee intern internship apprentice apprenticeship entry"
+INDUSTRIES = {
+    "gb": (
+        "accounting-finance-jobs",
+        "engineering-jobs",
+        "pr-advertising-marketing-jobs",
+        "creative-design-jobs",
+        "healthcare-nursing-jobs",
+        "scientific-qa-jobs",
+        "consultancy-jobs",
+        "hr-jobs",
+        "legal-jobs",
+        "sales-jobs",
+    ),
+    "sg": (
+        "accounting-finance-jobs",
+        "engineering-jobs",
+        "pr-advertising-marketing-jobs",
+        "scientific-qa-jobs",
+        "consultancy-jobs",
+    ),
+}
+INDUSTRY_PAGES = 2
+# Adzuna's free key allows about 250 calls a day and 2,500 a month. A daily refresh makes at
+# most 5 pages x 10 IT searches + 2 pages x 15 industries = 80 calls, usually about 65.
+DAILY_PAGES = 5
 # Sources per market: Adzuna for the UK and Singapore, Japan Dev for Japan (English-friendly
 # jobs), Jooble's Taiwan site for Taiwan (needs a key issued by tw.jooble.org).
 ADZUNA_MARKETS = ("gb", "sg")
@@ -141,6 +169,23 @@ def refresh(where: str | None, pages: int, max_days_old: int) -> int:
                 print(f"  {country} {what!r}: failed ({exc})", file=sys.stderr)
                 continue
             total_new += _save(jobs, f"{country} {what!r}")
+        for category in INDUSTRIES.get(country, ()):
+            try:
+                jobs = list(
+                    client.search(
+                        JUNIOR_WORDS,
+                        where=where if country == "gb" else None,
+                        pages=min(pages, INDUSTRY_PAGES),
+                        max_days_old=max_days_old,
+                        category=category,
+                        country=country,
+                        any_words=True,
+                    )
+                )
+            except AdzunaError as exc:
+                print(f"  {country} {category}: failed ({exc})", file=sys.stderr)
+                continue
+            total_new += _save(jobs, f"{country} {category}")
 
     try:
         total_new += _save(fetch_japan_dev(), "jp Japan Dev (newest 60)")
@@ -184,7 +229,7 @@ def main(argv: list[str] | None = None) -> int:
 
     r = commands.add_parser("refresh", help="Sponsor register + all default searches + tagging")
     r.add_argument("--where", default=None, help="A town or region; default is the whole UK")
-    r.add_argument("--pages", type=int, default=10, help="Max pages of 50 per search")
+    r.add_argument("--pages", type=int, default=DAILY_PAGES, help="Max pages of 50 per search")
     r.add_argument("--max-days-old", type=int, default=30)
 
     a = commands.add_parser("admin", help="Create an admin login (or reset its password)")

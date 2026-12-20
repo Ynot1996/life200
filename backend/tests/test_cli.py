@@ -44,8 +44,17 @@ def test_fetch_saves_jobs_and_reports(
 
     monkeypatch.setattr(cli, "sponsors", lambda: 0)  # no download in tests
     assert cli.main(["refresh", "--pages", "1"]) == 0
-    assert "Done" in capsys.readouterr().out
+    out = capsys.readouterr().out
+    assert "Done" in out
+    assert "gb accounting-finance-jobs" in out
 
     # This test commits for real, so clean up for the other tests.
     with db_engine.begin() as conn:
         conn.exec_driver_sql("TRUNCATE job_postings CASCADE")
+
+
+def test_daily_refresh_stays_inside_the_adzuna_free_limit() -> None:
+    """About 2,500 calls a month: keep a full daily refresh within 2,500 / 31 = 80 calls."""
+    it_calls = cli.DAILY_PAGES * len(cli.DEFAULT_SEARCHES) * len(cli.ADZUNA_MARKETS)
+    industry_calls = cli.INDUSTRY_PAGES * sum(len(c) for c in cli.INDUSTRIES.values())
+    assert it_calls + industry_calls <= 80
