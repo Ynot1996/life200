@@ -8,6 +8,7 @@ from life200.core.config import get_settings
 from life200.db.session import get_engine, get_sessionmaker
 from life200.services import tailor
 from life200.services.jobs_view import load_jobs
+from life200.services.roles import role_group
 
 SPONSOR_LABELS = {
     "licensed": "✅ Licensed",
@@ -29,7 +30,8 @@ SOURCE_CREDIT = (
 def junior_jobs() -> pd.DataFrame:
     """Only junior and intern roles: everything unclear or senior is left out."""
     df = load_jobs(get_engine())
-    return df[df["Level"] == "junior"].reset_index(drop=True)
+    df = df[df["Level"] == "junior"].reset_index(drop=True)
+    return df.assign(Type=df["Title"].map(role_group))
 
 
 def google_configured() -> bool:
@@ -88,15 +90,15 @@ def _has(df: pd.DataFrame, flag: str) -> pd.Series:
     return df["Flags"].apply(lambda flags: flag in (flags or []))
 
 
-def market_filters(df: pd.DataFrame) -> pd.DataFrame:
-    """Sidebar switches for each market's own rules. Defaults favour a foreign junior."""
+def market_filters(df: pd.DataFrame, *, needs_visa: bool = True) -> pd.DataFrame:
+    """Sidebar switches for each market's own rules. Visa rules are on when needs_visa."""
     markets = set(df["Market"])
     with st.sidebar:
         if "jp" in markets:
             st.markdown("**🇯🇵 Japan**")
             if st.checkbox("Hide jobs that need Japanese", value=True):
                 df = df[~((df["Market"] == "jp") & _has(df, "japanese_required"))]
-            if st.checkbox("Only jobs open to applicants abroad", value=True):
+            if st.checkbox("Only jobs open to applicants abroad", value=needs_visa):
                 df = df[(df["Market"] != "jp") | _has(df, "overseas_ok")]
         if "tw" in markets:
             st.markdown("**🇹🇼 Taiwan**")
@@ -104,9 +106,9 @@ def market_filters(df: pd.DataFrame) -> pd.DataFrame:
                 df = df[~((df["Market"] == "tw") & _has(df, "elite_school"))]
         if "sg" in markets:
             st.markdown("**🇸🇬 Singapore**")
-            if st.checkbox("Hide citizens/PR-only jobs", value=True):
+            if st.checkbox("Hide citizens/PR-only jobs", value=needs_visa):
                 df = df[~((df["Market"] == "sg") & _has(df, "local_only"))]
-            if st.checkbox("Hide pay below the Employment Pass minimum", value=True):
+            if st.checkbox("Hide pay below the Employment Pass minimum", value=needs_visa):
                 df = df[~((df["Market"] == "sg") & _has(df, "below_ep"))]
             if st.checkbox("Hide jobs with no salary", value=False):
                 df = df[~((df["Market"] == "sg") & _has(df, "ep_unknown"))]
