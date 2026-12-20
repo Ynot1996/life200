@@ -82,18 +82,20 @@ class AdzunaClient:
         max_days_old: int | None = None,
         category: str | None = None,
         country: str = "gb",
+        any_words: bool = False,
     ) -> Iterator[JobPosting]:
         """Yield jobs page by page. Stops early when a page comes back short.
 
         `where=None` searches the whole country; `country` is "gb" or "sg".
-        `category` is an Adzuna tag such as "it-jobs".
+        `category` is an Adzuna tag such as "it-jobs". With `any_words`, a job matches if its ad
+        has any of the words in `what`; otherwise it needs all of them.
         """
         for page in range(1, pages + 1):
             if page > 1 and self._page_delay:
                 time.sleep(self._page_delay)
             params: dict[str, str | int] = {
                 **self._auth,
-                "what": what,
+                "what_or" if any_words else "what": what,
                 "results_per_page": MAX_PER_PAGE,
                 "sort_by": "date",
             }
