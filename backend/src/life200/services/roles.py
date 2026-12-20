@@ -36,7 +36,7 @@ _CLEAR = [
     (
         "support",
         r"it support|technical support|help ?desk|service desk|network|infrastructure|"
-        r"data ?cent(re|er)|field (service )?engineer|technician|\bcloud\b|devops|\bsre\b|"
+        r"data ?cent(re|er)|\bcloud\b|devops|\bsre\b|"
         r"site reliability|sys ?admin|systems? (engineer|administrator)|\bit\b|\bict\b|desktop|"
         r"hardware",
     ),
@@ -99,7 +99,7 @@ _CATEGORIES = {
 }
 
 _VAGUE = [
-    ("support", r"support"),
+    ("support", r"support|technician|field (service )?engineer"),
     ("data", r"research"),
     ("qa", r"\btest"),
     ("software", r"engineer|engineering|development|工程師"),
