@@ -86,6 +86,7 @@ def _job(n: int, title: str, market: str, sponsor: str) -> dict[str, Any]:
             "Market notes": [],
             "Link": f"https://example.com/{n}",
             "Description": "",
+            "Location": "London, UK",
         }
     )
     return row
@@ -130,7 +131,19 @@ def test_choices_filter_the_list(page: AppTest) -> None:
     page.button(key="FormSubmitter:welcome-Show my jobs").click().run()
     # UK, sponsors only, software only.
     assert _shown(page) == ["Company 1"]
-    assert "Needs a visa" in page.markdown[0].value
+    assert page.metric[0].value == "1 / 3"  # matching / all jobs in the chosen countries
 
-    page.button[0].click().run()  # Change
-    assert page.title[0].value == "Welcome to Life200"
+
+def test_long_lists_come_in_pages(monkeypatch: pytest.MonkeyPatch) -> None:
+    jobs = pd.DataFrame([_job(n, "Junior Python Developer", "gb", "licensed") for n in range(25)])
+    jobs["Type"] = jobs["Title"].map(role_group)
+    monkeypatch.setattr(common, "junior_jobs", lambda: jobs)
+    at = AppTest.from_file(str(PAGE), default_timeout=30)
+    at.query_params["all"] = "1"
+    at.run()
+    assert len(_shown(at)) == 20
+    assert at.dataframe[0].value["Status"].eq("New").all()
+    next_page = next(b for b in at.button if b.label == "Next")
+    next_page.click().run()
+    assert len(_shown(at)) == 5
+    assert any("Page 2 of 2" in c.value for c in at.caption)

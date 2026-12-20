@@ -11,13 +11,13 @@ from life200.services.jobs_view import load_jobs
 from life200.services.roles import role_group
 
 SPONSOR_LABELS = {
-    "licensed": "✅ Licensed",
-    "likely": "🟡 Likely",
-    "agency": "🏢 Agency",
-    "training": "🎓 Paid course",
-    "not_found": "❌ Not found",
-    "unknown": "❔ Unknown",
-    "not_uk": "— Outside UK",
+    "licensed": "Licensed sponsor",
+    "likely": "Likely sponsor",
+    "agency": "Recruitment agency",
+    "training": "Paid course",
+    "not_found": "Not on register",
+    "unknown": "Unknown",
+    "not_uk": "Outside UK",
 }
 MARKETS = {"gb": "🇬🇧 UK", "sg": "🇸🇬 Singapore", "jp": "🇯🇵 Japan", "tw": "🇹🇼 Taiwan"}
 SOURCE_CREDIT = (
@@ -114,8 +114,6 @@ def market_filters(df: pd.DataFrame, *, needs_visa: bool = True) -> pd.DataFrame
                 df = df[~((df["Market"] == "sg") & _has(df, "below_ep"))]
             if st.checkbox("Hide jobs with no salary", value=False):
                 df = df[~((df["Market"] == "sg") & _has(df, "ep_unknown"))]
-        if st.checkbox("Highest pay first", value=False):
-            df = df.sort_values("Pay per year", ascending=False, na_position="last")
     return df
 
 

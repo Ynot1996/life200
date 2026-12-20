@@ -142,6 +142,20 @@ class ApplicationRow(Base):
     created_at: Mapped[datetime] = mapped_column(DateTime(timezone=True), server_default=func.now())
 
 
+class JobSeenRow(Base):
+    """A job a signed-in user has opened in the job list, so it shows as seen next time."""
+
+    __tablename__ = "job_seen"
+
+    user_id: Mapped[int] = mapped_column(
+        ForeignKey("users.id", ondelete="CASCADE"), primary_key=True
+    )
+    job_id: Mapped[int] = mapped_column(
+        ForeignKey("job_postings.id", ondelete="CASCADE"), primary_key=True
+    )
+    seen_at: Mapped[datetime] = mapped_column(DateTime(timezone=True), server_default=func.now())
+
+
 class AiUsageRow(Base):
     """One AI call: who, what for, which model, tokens and list-price cost (for pricing)."""
 

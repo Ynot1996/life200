@@ -1,7 +1,20 @@
+import math
 from datetime import UTC, datetime, timedelta
 
+import pandas as pd
 import streamlit as st
 
+from life200.services.applications import set_status
+from life200.services.job_list import (
+    SORTS,
+    applied_job_ids,
+    is_estimate,
+    mark_seen,
+    salary_text,
+    seen_job_ids,
+    sort_jobs,
+    town,
+)
 from life200.services.roles import ROLE_GROUPS
 from life200.ui import choices as welcome_step
 from life200.ui.common import (
@@ -11,52 +24,90 @@ from life200.ui.common import (
     junior_jobs,
     market_filters,
     notes_text,
+    session,
     signed_in,
+    user_id,
 )
 
+PAGE_SIZE = 20
+ROW_HEIGHT = 35
+COLUMNS = [  # every column a visitor can show, in table order
+    "Status",
+    "Title",
+    "Company",
+    "Town",
+    "Country",
+    "Salary",
+    "Sponsor",
+    "Posted",
+    "Type",
+    "Notes",
+    "Source",
+    "Link",
+]
+DEFAULT_COLUMNS = ["Status", "Title", "Company", "Town", "Salary", "Sponsor", "Posted", "Link"]
+# Row colours: new jobs stand out, seen ones go plain, applied ones turn green.
+STATUS_STYLE = {
+    "New": "background-color: rgba(28, 131, 225, 0.12)",
+    "Seen": "",
+    "Applied": "background-color: rgba(33, 195, 84, 0.16)",
+}
+
 choices = welcome_step.current()
-if choices is None or st.session_state.get(welcome_step.OPEN_KEY):
+if choices is None:
     welcome_step.welcome()
     st.stop()
 
 df = junior_jobs()
-st.title("Junior and intern jobs for international applicants")
-st.caption(
-    "Only roles whose title says junior, graduate, intern, trainee or similar (and that do not "
-    "ask for more than a year of experience). Sponsor applies to UK jobs only."
-)
-mine, change = st.columns([3, 1], vertical_alignment="center")
-mine.markdown(f"**Showing:** {choices.summary()}")
-if change.button("Change", icon=":material/tune:", width="stretch"):
-    st.session_state[welcome_step.OPEN_KEY] = True
-    st.rerun()
+st.title("Junior and intern jobs")
 if df.empty:
     st.info("No jobs yet. Run `make refresh` in the project folder, then reload.")
     st.stop()
+df = df.assign(Town=df["Location"].map(town))
 
-# Filters start from the welcome choices; the visitor can still change them here.
+# Filters start from the welcome choices; visitors change them in the sidebar.
 st.session_state.setdefault("f_markets", choices.markets_or_all())
 st.session_state.setdefault("f_sponsor", choices.sponsor_statuses())
 st.session_state.setdefault("f_roles", choices.roles_or_all())
+st.session_state.setdefault("f_sort", ["Newest"])
 with st.sidebar:
     query = st.text_input("Search title or company")
     market_pick = st.multiselect(
-        "Market", list(MARKETS), key="f_markets", format_func=MARKETS.__getitem__
+        "Country", list(MARKETS), key="f_markets", format_func=MARKETS.__getitem__
+    )
+    in_markets = df[df["Market"].isin(market_pick)]
+    towns = in_markets.loc[in_markets["Town"] != "", "Town"].value_counts()
+    # Keep only towns that still exist after a country is removed.
+    st.session_state["f_towns"] = [t for t in st.session_state.get("f_towns", []) if t in towns]
+    town_pick = st.multiselect(
+        "Town or city",
+        list(towns.index),
+        key="f_towns",
+        format_func=lambda t: f"{t} ({towns[t]})",
+        placeholder="Anywhere",
     )
     role_pick = st.multiselect(
         "Job type", list(ROLE_GROUPS), key="f_roles", format_func=ROLE_GROUPS.__getitem__
     )
     sponsor_pick = st.multiselect(
-        "Sponsor (UK)",
+        "UK visa sponsor",
         list(SPONSOR_LABELS),
         key="f_sponsor",
         format_func=SPONSOR_LABELS.__getitem__,
+        help="Whether the employer is on the UK Home Office list of licensed visa sponsors.",
     )
     days = st.slider("Posted within (days)", 1, 60, 30)
+    sort_pick = st.multiselect(
+        "Sort by",
+        list(SORTS),
+        key="f_sort",
+        help="The first choice sorts the list; the next ones break ties. Pay is compared "
+        "across countries at rough exchange rates.",
+    )
 
-view = df[
-    df["Market"].isin(market_pick) & df["Sponsor"].isin(sponsor_pick) & df["Type"].isin(role_pick)
-]
+view = in_markets[in_markets["Sponsor"].isin(sponsor_pick) & in_markets["Type"].isin(role_pick)]
+if town_pick:
+    view = view[view["Town"].isin(town_pick)]
 view = market_filters(view, needs_visa=choices.needs_visa)
 cutoff = datetime.now(UTC) - timedelta(days=days)
 view = view[view["Posted"].isna() | (view["Posted"] >= cutoff)]
@@ -65,47 +116,162 @@ if query:
         query, case=False, na=False
     )
     view = view[hit]
+view = sort_jobs(view, sort_pick).reset_index(drop=True)
+with st.sidebar:
+    st.caption(SOURCE_CREDIT)
 
-cols = st.columns(len(MARKETS) + 1)
-cols[0].metric("Shown", len(view))
-for col, (code, label) in zip(cols[1:], MARKETS.items(), strict=True):
-    col.metric(label, int((df["Market"] == code).sum()))
-
-st.dataframe(
-    view.assign(
-        Sponsor=view["Sponsor"].map(SPONSOR_LABELS),
-        Market=view["Market"].map(MARKETS),
-        Type=view["Type"].map(ROLE_GROUPS),
-        Notes=view["Market notes"].map(notes_text),
-    ).drop(
-        columns=[
-            "Description",
-            "Register name",
-            "Level",
-            "Job id",
-            "Flags",
-            "Market notes",
-            "Category",
-        ]
-    ),
-    hide_index=True,
-    width="stretch",
-    column_config={
-        "Posted": st.column_config.DateColumn(format="D MMM"),
-        "Salary from": st.column_config.NumberColumn(format="%d"),
-        "Salary to": st.column_config.NumberColumn(format="%d"),
-        "Pay per year": st.column_config.NumberColumn(format="%d"),
-        "Salary estimated": st.column_config.CheckboxColumn("Est."),
-        "Link": st.column_config.LinkColumn("Link", display_text="Open"),
-    },
-)
-st.caption(
-    SOURCE_CREDIT + ". Salaries are in each market's own currency. Pay per year is the top of "
-    "the range; Taiwan monthly pay is multiplied by 12."
-)
+# ---------- Which jobs this visitor has seen or applied to ----------
+st.session_state.setdefault("seen_jobs", set())
+seen: set[int] = st.session_state["seen_jobs"]
+applied: set[int] = set()
 if signed_in():
-    st.page_link("views/apply.py", label="Find my best matches and apply →", icon="🎯")
+    with session() as s:
+        seen |= seen_job_ids(s, user_id())
+        applied = applied_job_ids(s, user_id())
+
+# ---------- Page of results ----------
+pages = max(1, math.ceil(len(view) / PAGE_SIZE))
+# A new filter or sort starts again at page 1.
+signature = (len(view), tuple(view["Job id"].head(PAGE_SIZE)))
+if st.session_state.get("jobs_signature") != signature:
+    st.session_state["jobs_signature"], st.session_state["jobs_page"] = signature, 1
+page = min(st.session_state.get("jobs_page", 1), pages)
+rows = view.iloc[(page - 1) * PAGE_SIZE : page * PAGE_SIZE].reset_index(drop=True)
+table_key = f"jobs_table_{hash(signature)}_{page}"
+
+# A clicked row is read before the table is drawn, so it shows as seen straight away.
+picked = None
+selection = st.session_state.get(table_key)
+if selection and selection.selection.rows and selection.selection.rows[0] < len(rows):
+    picked = rows.iloc[selection.selection.rows[0]]
+    job_id = int(picked["Job id"])
+    if job_id not in seen:
+        seen.add(job_id)
+        if signed_in():
+            with session() as s, s.begin():
+                mark_seen(s, user_id(), job_id)
+
+
+def _status(job_id: int) -> str:
+    if job_id in applied:
+        return "Applied"
+    return "Seen" if job_id in seen else "New"
+
+
+count, pick_columns = st.columns([3, 1], vertical_alignment="bottom")
+count.metric("Jobs matching your filters", f"{len(view):,} / {len(in_markets):,}")
+with pick_columns.popover("Columns", icon=":material/view_column:", width="stretch"):
+    default = DEFAULT_COLUMNS + (["Country"] if len(market_pick) > 1 else [])
+    shown_columns = st.multiselect(
+        "Show columns", COLUMNS, default=[c for c in COLUMNS if c in default], key="f_columns"
+    )
+shown_columns = [c for c in COLUMNS if c in shown_columns] or ["Title"]
+
+if view.empty:
+    st.info("No jobs match these filters. Try more countries, job types or days.")
 else:
+    table = pd.DataFrame(
+        {
+            "Status": rows["Job id"].map(_status),
+            "Title": rows["Title"],
+            "Company": rows["Company"],
+            "Town": rows["Town"],
+            "Country": rows["Market"].map(MARKETS),
+            "Salary": [
+                salary_text(lo, hi, market, est)
+                for lo, hi, market, est in zip(
+                    rows["Salary from"],
+                    rows["Salary to"],
+                    rows["Market"],
+                    rows["Salary estimated"],
+                    strict=True,
+                )
+            ],
+            "Sponsor": rows["Sponsor"].map(SPONSOR_LABELS).where(rows["Market"] == "gb", ""),
+            "Posted": rows["Posted"],
+            "Type": rows["Type"].map(ROLE_GROUPS),
+            "Notes": rows["Market notes"].map(notes_text),
+            "Source": rows["Source"],
+            "Link": rows["Link"],
+        }
+    )[shown_columns]
+    row_styles = [STATUS_STYLE[status] for status in rows["Job id"].map(_status)]
+    styled = table.style.apply(
+        lambda d: pd.DataFrame(
+            [[style] * d.shape[1] for style in row_styles], index=d.index, columns=d.columns
+        ),
+        axis=None,
+    )
+    st.dataframe(
+        styled,
+        hide_index=True,
+        width="stretch",
+        height=(len(table) + 1) * ROW_HEIGHT + 3,
+        row_height=ROW_HEIGHT,
+        on_select="rerun",
+        selection_mode="single-row",
+        key=table_key,
+        column_config={
+            "Status": st.column_config.TextColumn(width="small"),
+            "Posted": st.column_config.DateColumn(format="D MMM"),
+            "Link": st.column_config.LinkColumn("Link", display_text="Open"),
+        },
+    )
+    back, where, forward = st.columns([1, 3, 1], vertical_alignment="center")
+    if back.button("Previous", icon=":material/chevron_left:", disabled=page == 1):
+        st.session_state["jobs_page"] = page - 1
+        st.rerun()
+    first = (page - 1) * PAGE_SIZE + 1
+    where.caption(
+        f"Page {page} of {pages} · jobs {first}-{first + len(rows) - 1} of {len(view):,} · "
+        "click a row for details"
+    )
+    if forward.button(
+        "Next", icon=":material/chevron_right:", icon_position="right", disabled=page == pages
+    ):
+        st.session_state["jobs_page"] = page + 1
+        st.rerun()
+
+# ---------- Details of the clicked job ----------
+if picked is not None:
+    job_id = int(picked["Job id"])
+    with st.container(border=True):
+        st.subheader(str(picked["Title"]))
+        facts = [
+            str(picked["Company"] or ""),
+            picked["Town"],
+            MARKETS[picked["Market"]],
+            salary_text(
+                picked["Salary from"],
+                picked["Salary to"],
+                picked["Market"],
+                picked["Salary estimated"],
+            ),
+        ]
+        if picked["Market"] == "gb":
+            facts.append(SPONSOR_LABELS.get(picked["Sponsor"], ""))
+        st.caption(" · ".join(f for f in facts if f))
+        if is_estimate(picked["Salary estimated"]):
+            st.caption("The ad gives no salary; this is the job site's estimate.")
+        notes = notes_text(picked["Market notes"])
+        if notes:
+            st.caption(notes)
+        description = str(picked["Description"] or "")
+        if description:
+            st.write(description[:700] + ("…" if len(description) > 700 else ""))
+        open_ad, mark = st.columns(2)
+        open_ad.link_button("Open the job ad", str(picked["Link"]), icon=":material/open_in_new:")
+        if signed_in():
+            if job_id in applied:
+                mark.success("You applied to this job.", icon=":material/check:")
+            elif mark.button("I applied", icon=":material/task_alt:"):
+                with session() as s, s.begin():
+                    set_status(s, user_id(), job_id, "applied")
+                st.rerun()
+        else:
+            mark.caption("Sign in to keep track of the jobs you apply to.")
+
+if not signed_in():
     st.info(
         "**Sign in free** to get these jobs ranked for you, a tailored CV and cover letter for "
         "each in a minute, and a tracker for everything you apply to."
