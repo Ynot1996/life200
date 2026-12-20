@@ -7,10 +7,49 @@ Run from the project folder:  make app
 Google sign-in needs backend/.streamlit/secrets.toml (see docs/setup.md).
 """
 
+import os
+import sys
+import time
+from pathlib import Path
+
 import streamlit as st
 
-from life200.services.auth import authenticate, sign_in_with_google
-from life200.ui.common import google_configured, session
+_LOADED_AT = "LIFE200_CODE_LOADED_AT"  # kept in the process environment, not in this file
+
+
+def _forget_stale_code() -> None:
+    """Make this run import Life200's code again if a file changed since it was imported.
+
+    Streamlit keeps imported modules for the life of the server. After a deploy (or an edit
+    to services/ or db/) the old copies stay in memory next to new files, which crashed the
+    live site. Removing them from sys.modules makes the imports below load the new code.
+    """
+    loaded_at = os.environ.get(_LOADED_AT)
+    package = str(Path(__file__).resolve().parents[1])
+    names = [n for n in sys.modules if n == "life200" or n.startswith("life200.")]
+    files = [getattr(sys.modules[n], "__file__", None) or "" for n in names]
+    if loaded_at is None:
+        # First check in this process. Code imported before it (a server started before this
+        # check existed) is of unknown age, so load it again once.
+        stale = bool(names)
+    else:
+        stale = any(
+            f.startswith(package)
+            and Path(f).exists()
+            and Path(f).stat().st_mtime > float(loaded_at)
+            for f in files
+        )
+    if stale:
+        for name in names:
+            sys.modules.pop(name, None)
+    if stale or loaded_at is None:
+        os.environ[_LOADED_AT] = str(time.time())
+
+
+_forget_stale_code()
+
+from life200.services.auth import authenticate, sign_in_with_google  # noqa: E402
+from life200.ui.common import google_configured, session  # noqa: E402
 
 REPO = "https://github.com/Ynot1996/life200"
 st.set_page_config(
