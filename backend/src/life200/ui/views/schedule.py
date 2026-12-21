@@ -20,7 +20,7 @@ from life200.services.interview import (
     save_round,
 )
 from life200.services.schedule import APPLIED, INTERVIEW, Event, events, prep
-from life200.ui.common import session, user_id
+from life200.ui.common import session, stop_page, user_id
 
 MONTH = "schedule_month"
 OPEN = "schedule_open"  # (title, events) shown in the pop-up
@@ -373,7 +373,7 @@ if not found:
         "Nothing here yet. Mark a job as applied on **My applications**, or add an interview "
         "with its applied date and round dates on **Interview prep**."
     )
-    st.stop()
+    stop_page()
 
 applied = [e for e in found if e.kind == APPLIED]
 rounds = [e for e in found if e.kind == INTERVIEW]

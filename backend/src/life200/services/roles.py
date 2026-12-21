@@ -131,3 +131,19 @@ def role_group(title: str | None, category: str | None = None) -> str:
         if pattern.search(text):
             return group
     return "other"
+
+
+# ---------- Level ----------
+# Every listed job is already junior (see tagging.py); this splits off internships. Mid-level
+# and senior can join once Life200 collects those jobs.
+LEVELS = {"intern": "Intern or placement", "junior": "Junior or graduate"}
+_INTERN = re.compile(
+    r"\bintern(ship)?s?\b|placement|year in industry|work experience|industrial trainee|"
+    r"實習|工讀|インターン",
+    re.IGNORECASE,
+)
+
+
+def job_level(title: str | None) -> str:
+    """The level key (see LEVELS) for a junior job's title."""
+    return "intern" if _INTERN.search(title or "") else "junior"

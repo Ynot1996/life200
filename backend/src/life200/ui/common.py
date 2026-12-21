@@ -1,5 +1,7 @@
 """Shared helpers for the Streamlit pages."""
 
+from typing import NoReturn
+
 import pandas as pd
 import streamlit as st
 from sqlalchemy.orm import Session
@@ -8,7 +10,7 @@ from life200.core.config import get_settings
 from life200.db.session import get_engine, get_sessionmaker
 from life200.services import tailor
 from life200.services.jobs_view import load_jobs
-from life200.services.roles import role_group
+from life200.services.roles import job_level, role_group
 
 SPONSOR_LABELS = {
     "licensed": "Licensed sponsor",
@@ -20,6 +22,9 @@ SPONSOR_LABELS = {
     "not_uk": "Outside UK",
 }
 MARKETS = {"gb": "🇬🇧 UK", "sg": "🇸🇬 Singapore", "jp": "🇯🇵 Japan", "tw": "🇹🇼 Taiwan"}
+# Choices for the UK sponsor filter. "Outside UK" is a tag, not a choice: the filter only
+# applies to UK jobs.
+SPONSOR_FILTER = [s for s in SPONSOR_LABELS if s != "not_uk"]
 SOURCE_CREDIT = (
     "Jobs by [Adzuna](https://www.adzuna.co.uk), [Japan Dev](https://japan-dev.com) "
     "and [Jooble](https://jooble.org)"
@@ -32,7 +37,8 @@ def junior_jobs() -> pd.DataFrame:
     df = load_jobs(get_engine())
     df = df[df["Level"] == "junior"].reset_index(drop=True)
     return df.assign(
-        Type=[role_group(t, c) for t, c in zip(df["Title"], df["Category"], strict=True)]
+        Type=[role_group(t, c) for t, c in zip(df["Title"], df["Category"], strict=True)],
+        Level=df["Title"].map(job_level),
     )
 
 
@@ -43,6 +49,20 @@ def google_configured() -> bool:
     except FileNotFoundError:  # no secrets.toml at all
         return False
     return bool(google.get("client_id")) and bool(google.get("client_secret"))
+
+
+REPO = "https://github.com/Ynot1996/life200"
+
+
+def support_line() -> None:
+    """The last line of the sidebar on every page."""
+    st.sidebar.caption(f"Like Life200? Support it with a [⭐ on GitHub]({REPO}).")
+
+
+def stop_page() -> NoReturn:
+    """st.stop(), but keep the sidebar's last line (anything drawn after st.stop is dropped)."""
+    support_line()
+    st.stop()
 
 
 def signed_in() -> bool:

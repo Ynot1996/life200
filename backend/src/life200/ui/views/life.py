@@ -5,7 +5,7 @@ import streamlit as st
 from life200.domain.life import SECTIONS, LifeEntry, LifeProfile, MarketDetails
 from life200.services.documents import ALL_TYPES
 from life200.services.life_store import list_versions, load_profile, restore_version, save_profile
-from life200.ui.common import MARKETS, session, user_id
+from life200.ui.common import MARKETS, session, stop_page, user_id
 from life200.ui.import_review import render_review, start_import
 
 
@@ -20,7 +20,7 @@ with session() as s:
 st.title("My profile")
 
 if render_review(profile):
-    st.stop()  # finish the review before anything else
+    stop_page()  # finish the review before anything else
 
 # ---------- First visit: start from a CV ----------
 if not profile.entries:

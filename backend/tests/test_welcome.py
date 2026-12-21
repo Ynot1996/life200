@@ -10,7 +10,7 @@ from streamlit.testing.v1 import AppTest
 
 import life200
 from life200.services.jobs_view import COLUMNS
-from life200.services.roles import role_group
+from life200.services.roles import job_level, role_group
 from life200.ui import common
 from life200.ui.choices import Choices, from_query
 
@@ -57,7 +57,7 @@ def test_category_places_vague_titles() -> None:
 
 
 def test_choices_round_trip_through_the_address_bar() -> None:
-    choices = Choices(markets=("gb", "sg"), visa="yes", roles=("data",))
+    choices = Choices(markets=("gb", "sg"), visa="yes", roles=("data",), levels=("intern",))
     assert from_query(choices.as_query()) == choices
     assert from_query({}) is None
     assert from_query({"all": "1"}) == Choices()
@@ -69,6 +69,24 @@ def test_needing_a_visa_hides_uk_employers_that_cannot_sponsor() -> None:
     assert "not_found" not in Choices(visa="yes").sponsor_statuses()
     assert "not_found" in Choices(visa="no").sponsor_statuses()
     assert "training" not in Choices().sponsor_statuses()
+    # The sponsor filter is for UK jobs only, so "Outside UK" is never a choice.
+    assert "not_uk" not in Choices(visa="yes").sponsor_statuses()
+
+
+@pytest.mark.parametrize(
+    ("title", "level"),
+    [
+        ("Software Engineering Intern - Summer 2027", "intern"),
+        ("2027 Summer Internship", "intern"),
+        ("Year in Industry Placement - Rail", "intern"),
+        ("實習 工程師", "intern"),
+        ("Junior Python Developer", "junior"),
+        ("Graduate Software Engineer", "junior"),
+        ("International Graduate Program", "junior"),
+    ],
+)
+def test_job_level(title: str, level: str) -> None:
+    assert job_level(title) == level
 
 
 def _job(n: int, title: str, market: str, sponsor: str) -> dict[str, Any]:
@@ -100,9 +118,11 @@ def page(monkeypatch: pytest.MonkeyPatch) -> AppTest:
             _job(2, "Junior Python Developer", "gb", "not_found"),
             _job(3, "Trainee Data Analyst", "gb", "licensed"),
             _job(4, "Junior Python Developer", "sg", "not_uk"),
+            _job(5, "Software Engineering Intern", "gb", "licensed"),
         ]
     )
     jobs["Type"] = jobs["Title"].map(role_group)
+    jobs["Level"] = jobs["Title"].map(job_level)
     monkeypatch.setattr(common, "junior_jobs", lambda: jobs)
     at = AppTest.from_file(str(PAGE), default_timeout=30)
     at.run()
@@ -120,7 +140,7 @@ def test_first_visit_shows_the_welcome_step(page: AppTest) -> None:
 
 def test_skip_shows_everything(page: AppTest) -> None:
     page.button(key="FormSubmitter:welcome-Skip, show me everything").click().run()
-    assert sorted(_shown(page)) == ["Company 1", "Company 2", "Company 3", "Company 4"]
+    assert sorted(_shown(page)) == [f"Company {n}" for n in range(1, 6)]
     assert page.query_params == {"all": "1"}
 
 
@@ -128,15 +148,34 @@ def test_choices_filter_the_list(page: AppTest) -> None:
     page.radio[0].set_value("yes")
     page.button_group[0].set_value(["gb"])
     page.button_group[1].set_value(["software"])
+    page.button_group[2].set_value(["junior"])
     page.button(key="FormSubmitter:welcome-Show my jobs").click().run()
-    # UK, sponsors only, software only.
+    # UK, sponsors only, software only, junior only (not the internship).
     assert _shown(page) == ["Company 1"]
-    assert page.metric[0].value == "1 / 3"  # matching / all jobs in the chosen countries
+    assert page.metric[0].value == "1 / 4"  # matching / all jobs in the chosen countries
+    assert page.query_params["l"] == "junior"
+
+
+def test_uk_sponsor_filter_leaves_other_countries_alone(page: AppTest) -> None:
+    page.radio[0].set_value("yes")
+    page.button_group[0].set_value(["gb", "sg"])
+    page.button(key="FormSubmitter:welcome-Show my jobs").click().run()
+    # Company 2 is UK and not a sponsor; Company 4 is in Singapore, where it does not apply.
+    assert sorted(_shown(page)) == ["Company 1", "Company 3", "Company 4", "Company 5"]
+    # Two countries: each one's count is shown under the total.
+    assert any("🇸🇬 Singapore 1 / 1" in c.value for c in page.caption)
+
+
+def test_sponsor_filter_hidden_without_the_uk(page: AppTest) -> None:
+    page.button_group[0].set_value(["sg"])
+    page.button(key="FormSubmitter:welcome-Show my jobs").click().run()
+    assert not [m for m in page.multiselect if m.label == "UK visa sponsor"]
 
 
 def test_long_lists_come_in_pages(monkeypatch: pytest.MonkeyPatch) -> None:
     jobs = pd.DataFrame([_job(n, "Junior Python Developer", "gb", "licensed") for n in range(25)])
     jobs["Type"] = jobs["Title"].map(role_group)
+    jobs["Level"] = jobs["Title"].map(job_level)
     monkeypatch.setattr(common, "junior_jobs", lambda: jobs)
     at = AppTest.from_file(str(PAGE), default_timeout=30)
     at.query_params["all"] = "1"

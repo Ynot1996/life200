@@ -17,6 +17,7 @@ from life200.ui.common import (
     market_filters,
     notes_text,
     session,
+    stop_page,
     user_id,
 )
 
@@ -28,7 +29,7 @@ profile_text = profile.as_text()
 if not profile.entries:
     st.warning("Your profile is empty. Add your experience on **My profile** first.")
     st.page_link("views/life.py", label="Go to My profile", icon="📝")
-    st.stop()
+    stop_page()
 
 jobs = junior_jobs()
 jobs = jobs[jobs["Market"].isin(profile.markets or list(MARKETS))]
@@ -40,7 +41,7 @@ if needs_sponsor:
 jobs = market_filters(jobs)
 if jobs.empty:
     st.info("No junior jobs in your markets yet. Run `make refresh`.")
-    st.stop()
+    stop_page()
 
 ranked = rank_jobs(profile_text, jobs)
 # Raw similarity is small (often under 0.1) and means little to users, so show fit relative
@@ -95,7 +96,7 @@ if st.button("✍️ Tailor CV and cover letter", type="primary", disabled=write
             )
         except TailorError as exc:
             st.error(str(exc))
-            st.stop()
+            stop_page()
     with session() as s, s.begin():
         save_draft(s, user_id(), job_id, result.cv, result.cover_letter, result.warnings)
         if result.usage is not None:

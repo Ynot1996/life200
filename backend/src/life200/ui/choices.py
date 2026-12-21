@@ -1,6 +1,6 @@
 """The welcome step: what a visitor is looking for, so Find jobs shows the right jobs first.
 
-Choices live in the session, and in the address bar (?m=gb,sg&visa=yes&r=data) so they
+Choices live in the session, and in the address bar (?m=gb,sg&visa=yes&r=data&l=intern) so they
 survive a refresh and a shared link opens with the same filters.
 """
 
@@ -8,11 +8,11 @@ from dataclasses import dataclass
 
 import streamlit as st
 
-from life200.services.roles import ROLE_GROUPS
+from life200.services.roles import LEVELS, ROLE_GROUPS
 from life200.ui.common import MARKETS
 
 KEY = "choices"
-FILTER_KEYS = ("f_markets", "f_sponsor", "f_roles", "f_towns")
+FILTER_KEYS = ("f_markets", "f_sponsor", "f_roles", "f_towns", "f_levels")
 VISA = {"yes": "Yes, I need a visa sponsor", "no": "No, I can already work there"}
 
 
@@ -21,6 +21,7 @@ class Choices:
     markets: tuple[str, ...] = ()  # empty means every market
     visa: str | None = None  # "yes", "no", or None when not answered
     roles: tuple[str, ...] = ()  # empty means every job type
+    levels: tuple[str, ...] = ()  # empty means every level
 
     @property
     def needs_visa(self) -> bool:
@@ -32,20 +33,22 @@ class Choices:
     def roles_or_all(self) -> list[str]:
         return list(self.roles) or list(ROLE_GROUPS)
 
-    def sponsor_statuses(self) -> list[str]:
-        """Needs a visa: only UK employers that can sponsor. Otherwise all but paid courses."""
-        if self.needs_visa:
-            return ["licensed", "likely", "not_uk"]
-        return ["licensed", "likely", "agency", "not_found", "unknown", "not_uk"]
+    def levels_or_all(self) -> list[str]:
+        return list(self.levels) or list(LEVELS)
 
-    def summary(self) -> str:
-        where = ", ".join(MARKETS[m] for m in self.markets) or "All countries"
-        visa = {"yes": "Needs a visa", "no": "No visa needed"}.get(self.visa or "", "")
-        what = ", ".join(ROLE_GROUPS[r] for r in self.roles) or "All job types"
-        return " · ".join(part for part in (where, visa, what) if part)
+    def sponsor_statuses(self) -> list[str]:
+        """For UK jobs. Needs a visa: only employers that can sponsor; else all but paid courses."""
+        if self.needs_visa:
+            return ["licensed", "likely"]
+        return ["licensed", "likely", "agency", "not_found", "unknown"]
 
     def as_query(self) -> dict[str, str]:
-        query = {"m": ",".join(self.markets), "visa": self.visa or "", "r": ",".join(self.roles)}
+        query = {
+            "m": ",".join(self.markets),
+            "visa": self.visa or "",
+            "r": ",".join(self.roles),
+            "l": ",".join(self.levels),
+        }
         return {k: v for k, v in query.items() if v}
 
 
@@ -55,13 +58,14 @@ def _pick(raw: str | None, allowed: dict[str, str]) -> tuple[str, ...]:
 
 def from_query(params: dict[str, str]) -> Choices | None:
     """Choices from the address bar, or None if it has none."""
-    if not {"m", "visa", "r", "all"} & set(params):
+    if not {"m", "visa", "r", "l", "all"} & set(params):
         return None
     visa = params.get("visa")
     return Choices(
         markets=_pick(params.get("m"), MARKETS),
         visa=visa if visa in VISA else None,
         roles=_pick(params.get("r"), ROLE_GROUPS),
+        levels=_pick(params.get("l"), LEVELS),
     )
 
 
@@ -85,12 +89,12 @@ def save(choices: Choices) -> None:
 
 
 def welcome() -> None:
-    """Three quick questions, or skip. Calls st.rerun() once the visitor answers."""
+    """Four quick questions, or skip. Calls st.rerun() once the visitor answers."""
     before = st.session_state.get(KEY) or Choices()
     st.title("Welcome to Life200")
     st.markdown(
-        "Junior and intern jobs for international applicants. Three quick questions so we show "
-        "you the right jobs first. You can change them any time in the sidebar."
+        "Intern, junior and graduate jobs for international applicants. Four quick questions "
+        "so we show you the right jobs first. You can change them any time in the sidebar."
     )
     with st.form("welcome", border=False):
         markets = st.pills(
@@ -115,9 +119,19 @@ def welcome() -> None:
             default=[r for r in before.roles if r != "other"],
             format_func=ROLE_GROUPS.__getitem__,
         )
+        levels = st.pills(
+            "**4. What level?** Pick one or both.",
+            list(LEVELS),
+            selection_mode="multi",
+            default=list(before.levels) or list(LEVELS),
+            format_func=LEVELS.__getitem__,
+            help="More levels (mid-level, senior) are coming.",
+        )
         show, skip = st.columns([1, 3], vertical_alignment="center")
         if show.form_submit_button("Show my jobs", type="primary"):
-            save(Choices(tuple(markets), visa, tuple(roles)))
+            # Both levels picked is the same as no preference.
+            chosen_levels = () if set(levels) == set(LEVELS) else tuple(levels)
+            save(Choices(tuple(markets), visa, tuple(roles), chosen_levels))
             st.rerun()
         if skip.form_submit_button("Skip, show me everything", type="tertiary"):
             save(Choices())
