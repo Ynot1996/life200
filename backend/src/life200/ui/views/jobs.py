@@ -1,5 +1,6 @@
 import math
 from datetime import UTC, datetime, timedelta
+from urllib.parse import quote_plus
 
 import pandas as pd
 import streamlit as st
@@ -18,6 +19,7 @@ from life200.services.job_list import (
 from life200.services.roles import LEVELS, ROLE_GROUPS
 from life200.ui import choices as welcome_step
 from life200.ui.common import (
+    APPLY_ON,
     MARKETS,
     SOURCE_CREDIT,
     SPONSOR_FILTER,
@@ -38,6 +40,7 @@ COLUMNS = [  # every column a visitor can show, in table order
     "Status",
     "Title",
     "Company",
+    "Apply on",
     "Town",
     "Country",
     "Salary",
@@ -46,10 +49,19 @@ COLUMNS = [  # every column a visitor can show, in table order
     "Level",
     "Type",
     "Notes",
-    "Source",
     "Link",
 ]
-DEFAULT_COLUMNS = ["Status", "Title", "Company", "Town", "Salary", "Sponsor", "Posted", "Link"]
+DEFAULT_COLUMNS = [
+    "Status",
+    "Title",
+    "Company",
+    "Apply on",
+    "Town",
+    "Salary",
+    "Sponsor",
+    "Posted",
+    "Link",
+]
 # Row colours: new jobs stand out, seen ones go plain, applied ones turn green.
 STATUS_STYLE = {
     "New": "background-color: rgba(28, 131, 225, 0.12)",
@@ -81,9 +93,15 @@ st.session_state.setdefault("f_roles", choices.roles_or_all())
 st.session_state.setdefault("f_levels", choices.levels_or_all())
 # "Outside UK" used to be a sponsor choice; drop it from older sessions.
 st.session_state["f_sponsor"] = [x for x in st.session_state["f_sponsor"] if x in SPONSOR_FILTER]
-st.session_state.setdefault("f_sort", ["Newest"])
+st.session_state.setdefault("f_sort", ["Company site first", "Newest"])
 with st.sidebar:
     query = st.text_input("Search title or company")
+    direct_only = st.toggle(
+        "Only direct company links",
+        key="f_direct",
+        help="Jobs taken from the employer's own careers page, so the link opens their "
+        "application page. Other jobs open on the job board that listed them.",
+    )
     market_pick = st.multiselect(
         "Country", list(MARKETS), key="f_markets", format_func=MARKETS.__getitem__
     )
@@ -118,7 +136,14 @@ with st.sidebar:
             help="For UK jobs only: whether the employer is on the Home Office list of "
             "licensed visa sponsors. Jobs in other countries are not affected.",
         )
-    days = st.slider("Posted within (days)", 1, 60, 30)
+    days = st.slider(
+        "Posted within (days)",
+        1,
+        60,
+        30,
+        help="Jobs from employers' own sites always show: they are checked daily and removed "
+        "when they close.",
+    )
     sort_pick = st.multiselect(
         "Sort by",
         list(SORTS),
@@ -136,7 +161,10 @@ if town_pick:
     view = view[view["Town"].isin(town_pick)]
 view = market_filters(view, needs_visa=choices.hides_closed_jobs)
 cutoff = datetime.now(UTC) - timedelta(days=days)
-view = view[view["Posted"].isna() | (view["Posted"] >= cutoff)]
+direct = view["Source"] == "employer"
+view = view[direct | view["Posted"].isna() | (view["Posted"] >= cutoff)]
+if direct_only:
+    view = view[view["Source"] == "employer"]
 if query:
     hit = view["Title"].str.contains(query, case=False, na=False) | view["Company"].str.contains(
         query, case=False, na=False
@@ -228,7 +256,7 @@ else:
             "Level": rows["Level"].map(LEVELS),
             "Type": rows["Type"].map(ROLE_GROUPS),
             "Notes": rows["Market notes"].map(notes_text),
-            "Source": rows["Source"],
+            "Apply on": rows["Source"].map(APPLY_ON),
             "Link": rows["Link"],
         }
     )[shown_columns]
@@ -289,15 +317,39 @@ if picked is not None:
             facts.append(SPONSOR_LABELS.get(picked["Sponsor"], ""))
         st.caption(" · ".join(f for f in facts if f))
         if is_estimate(picked["Salary estimated"]):
-            st.caption("The ad gives no salary; this is the job site's estimate.")
+            st.caption(
+                "The ad gives no salary; this is an estimate by [Adzuna Jobsworth]"
+                '(https://www.adzuna.co.uk/jobs/salary-predictor.html "Salary estimate powered '
+                'by Adzuna Jobsworth").'
+            )
         notes = notes_text(picked["Market notes"])
         if notes:
             st.caption(notes)
         description = str(picked["Description"] or "")
         if description:
             st.write(description[:700] + ("…" if len(description) > 700 else ""))
-        open_ad, mark = st.columns(2)
-        open_ad.link_button("Open the job ad", str(picked["Link"]), icon=":material/open_in_new:")
+        open_ad, find, mark = st.columns(3)
+        company = str(picked["Company"] or "")
+        if picked["Source"] == "employer":
+            open_ad.link_button(
+                f"Apply on {company}'s site",
+                str(picked["Link"]),
+                type="primary",
+                icon=":material/open_in_new:",
+            )
+        else:
+            board = APPLY_ON.get(picked["Source"], "the job board")
+            open_ad.link_button(
+                f"Open on {board}", str(picked["Link"]), icon=":material/open_in_new:"
+            )
+            if company and picked["Sponsor"] != "agency":  # an agency hides the real employer
+                find.link_button(
+                    "Find it on the company's site",
+                    "https://www.google.com/search?q="
+                    + quote_plus(f"{company} careers {picked['Title']}"),
+                    icon=":material/search:",
+                    help="Searches the web for this job on the company's own careers page.",
+                )
         if signed_in():
             if job_id in applied:
                 mark.success("You applied to this job.", icon=":material/check:")

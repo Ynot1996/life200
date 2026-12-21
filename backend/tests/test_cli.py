@@ -43,9 +43,12 @@ def test_fetch_saves_jobs_and_reports(
     assert "Fetched 3 jobs" in capsys.readouterr().out
 
     monkeypatch.setattr(cli, "sponsors", lambda: 0)  # no download in tests
+    monkeypatch.setattr(cli, "fetch_employers", lambda wanted: ([], ["Broken Ltd"]))
     assert cli.main(["refresh", "--pages", "1"]) == 0
-    out = capsys.readouterr().out
+    captured = capsys.readouterr()
+    out = captured.out
     assert "Done" in out
+    assert "employers not read: Broken Ltd" in captured.err
     assert "gb accounting-finance-jobs" in out
 
     # This test commits for real, so clean up for the other tests.

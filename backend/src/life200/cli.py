@@ -24,8 +24,9 @@ from life200.domain.job import JobPosting
 from life200.services.auth import create_user
 from life200.services.ingest import save_jobs
 from life200.services.sponsors import replace_register
-from life200.services.tagging import tag_jobs
+from life200.services.tagging import Seniority, classify_seniority, tag_jobs
 from life200.sources.adzuna import AdzunaClient, AdzunaError
+from life200.sources.employers import fetch_jobs as fetch_employers
 from life200.sources.japandev import JapanDevError
 from life200.sources.japandev import fetch_jobs as fetch_japan_dev
 from life200.sources.jooble import JoobleClient, JoobleError
@@ -142,6 +143,10 @@ def admin(email: str) -> int:
     return 0
 
 
+def _junior_title(title: str) -> bool:
+    return classify_seniority(title, "")[0] == Seniority.JUNIOR
+
+
 def refresh(where: str | None, pages: int, max_days_old: int) -> int:
     with get_sessionmaker()() as session:
         latest = session.scalar(select(func.max(SponsorRow.register_date)))
@@ -186,6 +191,11 @@ def refresh(where: str | None, pages: int, max_days_old: int) -> int:
                 print(f"  {country} {category}: failed ({exc})", file=sys.stderr)
                 continue
             total_new += _save(jobs, f"{country} {category}")
+
+    direct, unread = fetch_employers(_junior_title)
+    total_new += _save(direct, "employers' own sites")
+    if unread:
+        print(f"  employers not read: {', '.join(unread)}", file=sys.stderr)
 
     try:
         total_new += _save(fetch_japan_dev(), "jp Japan Dev (newest 60)")
