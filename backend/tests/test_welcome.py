@@ -166,6 +166,17 @@ def test_choices_filter_the_list(page: AppTest) -> None:
     assert page.query_params == {"m": "gb", "visa": "yes", "r": "software", "l": "junior"}
 
 
+def test_direct_links_only(page: AppTest) -> None:
+    jobs = common.junior_jobs()
+    jobs["Source"] = "adzuna"
+    jobs.loc[jobs["Job id"] == 3, "Source"] = "employer"
+    jobs.loc[jobs["Job id"] == 3, "Posted"] = datetime(2026, 1, 1, tzinfo=UTC)  # old, still open
+    _tap(page, "w_skip")
+    page.toggle(key="f_direct").set_value(True).run()
+    assert _shown(page) == ["Company 3"]
+    assert list(page.dataframe[0].value["Apply on"]) == ["Company site"]
+
+
 def test_going_back_keeps_the_subtopics(page: AppTest) -> None:
     _tap(page, "w_markets_sg", "w_next", "w_fields_tech")
     page.button_group[0].set_value(["data", "qa"]).run()

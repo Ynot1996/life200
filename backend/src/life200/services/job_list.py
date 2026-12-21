@@ -16,6 +16,7 @@ TO_GBP = {"gb": 1.0, "sg": 0.58, "jp": 0.0052, "tw": 0.024}
 
 SPONSOR_ORDER = ["licensed", "likely", "agency", "unknown", "not_found", "training", "not_uk"]
 SORTS = {  # label: (column, ascending)
+    "Company site first": ("_direct", False),
     "Newest": ("Posted", False),
     "Highest pay": ("_pay_gbp", False),
     "Company A-Z": ("_company", True),
@@ -83,6 +84,7 @@ def sort_jobs(df: pd.DataFrame, picks: list[str]) -> pd.DataFrame:
     """Sort by each picked rule in order: the first decides, the next breaks ties."""
     picks = [p for p in picks if p in SORTS] or ["Newest"]
     helper = df.assign(
+        _direct=df["Source"] == "employer",
         _pay_gbp=df["Pay per year"].astype(float) * df["Market"].map(TO_GBP),
         _company=df["Company"].fillna("").str.casefold(),
         _sponsor_rank=df["Sponsor"].map({s: i for i, s in enumerate(SPONSOR_ORDER)}),
@@ -90,7 +92,7 @@ def sort_jobs(df: pd.DataFrame, picks: list[str]) -> pd.DataFrame:
     columns = [SORTS[p][0] for p in picks]
     ascending = [SORTS[p][1] for p in picks]
     ordered = helper.sort_values(columns, ascending=ascending, na_position="last", kind="stable")
-    return ordered.drop(columns=["_pay_gbp", "_company", "_sponsor_rank"])
+    return ordered.drop(columns=["_direct", "_pay_gbp", "_company", "_sponsor_rank"])
 
 
 def seen_job_ids(session: Session, user_id: int) -> set[int]:

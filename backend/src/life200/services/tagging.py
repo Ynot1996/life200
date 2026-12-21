@@ -194,7 +194,7 @@ def tag_jobs(session: Session) -> int:
         elif is_training_ad(job.company, job.title, job.description):
             sponsor = SponsorMatch(SponsorStatus.TRAINING)
         else:
-            sponsor = matcher.match(job.company)
+            sponsor = matcher.match((job.raw or {}).get("legal_name") or job.company)
         job.sponsor_status = sponsor.status.value
         job.sponsor_match = sponsor.matched_name
         job.sponsor_score = sponsor.score

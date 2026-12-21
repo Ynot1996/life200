@@ -70,11 +70,13 @@ def test_sort_by_several_rules_in_order() -> None:
             "Market": ["gb", "gb", "gb", "gb"],
             "Company": ["b", "a", "c", "d"],
             "Sponsor": ["licensed"] * 4,
+            "Source": ["adzuna", "adzuna", "adzuna", "employer"],
         }
     )
     assert list(sort_jobs(jobs, ["Newest", "Highest pay"])["Job id"]) == [3, 2, 1, 4]
     assert list(sort_jobs(jobs, ["Highest pay", "Newest"])["Job id"]) == [1, 3, 2, 4]
     assert list(sort_jobs(jobs, ["Company A-Z"])["Job id"]) == [2, 1, 3, 4]
+    assert list(sort_jobs(jobs, ["Company site first", "Newest"])["Job id"]) == [4, 2, 3, 1]
     assert list(sort_jobs(jobs, [])["Job id"]) == [2, 3, 1, 4]  # newest by default
 
 
@@ -87,6 +89,7 @@ def test_pay_is_compared_across_currencies() -> None:
             "Market": ["gb", "jp"],
             "Company": ["a", "b"],
             "Sponsor": ["licensed", "not_uk"],
+            "Source": ["adzuna", "adzuna"],
         }
     )
     assert list(sort_jobs(jobs, ["Highest pay"])["Job id"]) == [1, 2]

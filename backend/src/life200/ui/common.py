@@ -25,6 +25,13 @@ MARKETS = {"gb": "🇬🇧 UK", "sg": "🇸🇬 Singapore", "jp": "🇯🇵 Japa
 # Choices for the UK sponsor filter. "Outside UK" is a tag, not a choice: the filter only
 # applies to UK jobs.
 SPONSOR_FILTER = [s for s in SPONSOR_LABELS if s != "not_uk"]
+# Where a job's link takes you, by source.
+APPLY_ON = {
+    "employer": "Company site",
+    "adzuna": "Adzuna",
+    "japandev": "Japan Dev",
+    "jooble": "Jooble",
+}
 SOURCE_CREDIT = (
     "Jobs by [Adzuna](https://www.adzuna.co.uk), [Japan Dev](https://japan-dev.com) "
     "and [Jooble](https://jooble.org)"
