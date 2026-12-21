@@ -40,5 +40,7 @@ make admin EMAIL=you@example.com
 
 - A UK sponsor licence means an employer can sponsor, not that it will for a given role.
 - Adzuna shortens job descriptions, so some requirements can be missed.
+- Employers are listed in `backend/src/life200/sources/employers.py`. To add one that uses
+  Greenhouse, Lever or Ashby, add its board token and name there.
 - Japan Dev returns its 60 newest jobs per refresh, and few of them are junior.
 - Most Singapore ads have no salary, so Employment Pass eligibility is often unknown.
