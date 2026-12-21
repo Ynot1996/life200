@@ -49,9 +49,8 @@ def _forget_stale_code() -> None:
 _forget_stale_code()
 
 from life200.services.auth import authenticate, sign_in_with_google  # noqa: E402
-from life200.ui.common import google_configured, session  # noqa: E402
+from life200.ui.common import REPO, google_configured, session, support_line  # noqa: E402
 
-REPO = "https://github.com/Ynot1996/life200"
 st.set_page_config(
     page_title="Life200 — junior jobs for international applicants",
     page_icon="🔎",
@@ -141,13 +140,11 @@ if signed_in:
 else:
     pages = [find_jobs, st.Page(sign_in_page, title="Sign in", icon=":material/login:")]
 
-with st.sidebar:
-    if signed_in:
+if signed_in:
+    with st.sidebar:
         st.caption(f"Signed in as {st.session_state['email']}")
         if st.button("Sign out"):
             sign_out()
-    else:
-        st.caption("Searching is free. Sign in to save your profile and apply faster.")
-    st.caption(f"Like Life200? Support it with a [⭐ on GitHub]({REPO}).")
 
 st.navigation(pages).run()
+support_line()  # pages that stop early draw it themselves (stop_page)

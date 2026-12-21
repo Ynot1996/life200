@@ -46,6 +46,7 @@ from life200.ui.common import (
     ai_off_reason,
     ai_writer,
     session,
+    stop_page,
     user_id,
 )
 
@@ -913,7 +914,7 @@ with company:
                         save_round(s, user_id(), new.id, name=first_round)
                         st.session_state["new_interview"] = new.id
                     st.rerun()
-        st.stop()
+        stop_page()
 
     with session() as s:
         row = get_interview(s, user_id(), chosen)

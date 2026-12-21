@@ -1,14 +1,14 @@
 import streamlit as st
 
 from life200.services.applications import STATUSES, list_applications, set_status
-from life200.ui.common import MARKETS, session, user_id
+from life200.ui.common import MARKETS, session, stop_page, user_id
 
 st.title("My applications")
 with session() as s:
     df = list_applications(s, user_id())
 if df.empty:
     st.info("Nothing yet. Tailor a CV on **Matches and apply**.")
-    st.stop()
+    stop_page()
 
 counts = df["Status"].value_counts()
 for col, status in zip(st.columns(len(STATUSES)), STATUSES, strict=True):

@@ -15,17 +15,19 @@ from life200.services.job_list import (
     sort_jobs,
     town,
 )
-from life200.services.roles import ROLE_GROUPS
+from life200.services.roles import LEVELS, ROLE_GROUPS
 from life200.ui import choices as welcome_step
 from life200.ui.common import (
     MARKETS,
     SOURCE_CREDIT,
+    SPONSOR_FILTER,
     SPONSOR_LABELS,
     junior_jobs,
     market_filters,
     notes_text,
     session,
     signed_in,
+    stop_page,
     user_id,
 )
 
@@ -40,6 +42,7 @@ COLUMNS = [  # every column a visitor can show, in table order
     "Salary",
     "Sponsor",
     "Posted",
+    "Level",
     "Type",
     "Notes",
     "Source",
@@ -56,19 +59,27 @@ STATUS_STYLE = {
 choices = welcome_step.current()
 if choices is None:
     welcome_step.welcome()
-    st.stop()
+    stop_page()
 
 df = junior_jobs()
-st.title("Junior and intern jobs")
+st.title("Job list")
+if not signed_in():
+    st.info(
+        "**Sign in free** to get these jobs ranked for you, a tailored CV and cover letter for "
+        "each in a minute, and a tracker for everything you apply to."
+    )
 if df.empty:
     st.info("No jobs yet. Run `make refresh` in the project folder, then reload.")
-    st.stop()
+    stop_page()
 df = df.assign(Town=df["Location"].map(town))
 
 # Filters start from the welcome choices; visitors change them in the sidebar.
 st.session_state.setdefault("f_markets", choices.markets_or_all())
 st.session_state.setdefault("f_sponsor", choices.sponsor_statuses())
 st.session_state.setdefault("f_roles", choices.roles_or_all())
+st.session_state.setdefault("f_levels", choices.levels_or_all())
+# "Outside UK" used to be a sponsor choice; drop it from older sessions.
+st.session_state["f_sponsor"] = [x for x in st.session_state["f_sponsor"] if x in SPONSOR_FILTER]
 st.session_state.setdefault("f_sort", ["Newest"])
 with st.sidebar:
     query = st.text_input("Search title or company")
@@ -86,16 +97,26 @@ with st.sidebar:
         format_func=lambda t: f"{t} ({towns[t]})",
         placeholder="Anywhere",
     )
+    level_pick = st.multiselect(
+        "Level",
+        list(LEVELS),
+        key="f_levels",
+        format_func=LEVELS.__getitem__,
+        help="More levels (mid-level, senior) are coming.",
+    )
     role_pick = st.multiselect(
         "Job type", list(ROLE_GROUPS), key="f_roles", format_func=ROLE_GROUPS.__getitem__
     )
-    sponsor_pick = st.multiselect(
-        "UK visa sponsor",
-        list(SPONSOR_LABELS),
-        key="f_sponsor",
-        format_func=SPONSOR_LABELS.__getitem__,
-        help="Whether the employer is on the UK Home Office list of licensed visa sponsors.",
-    )
+    sponsor_pick = SPONSOR_FILTER
+    if "gb" in market_pick:  # the Home Office register only covers UK employers
+        sponsor_pick = st.multiselect(
+            "UK visa sponsor",
+            SPONSOR_FILTER,
+            key="f_sponsor",
+            format_func=SPONSOR_LABELS.__getitem__,
+            help="For UK jobs only: whether the employer is on the Home Office list of "
+            "licensed visa sponsors. Jobs in other countries are not affected.",
+        )
     days = st.slider("Posted within (days)", 1, 60, 30)
     sort_pick = st.multiselect(
         "Sort by",
@@ -105,7 +126,11 @@ with st.sidebar:
         "across countries at rough exchange rates.",
     )
 
-view = in_markets[in_markets["Sponsor"].isin(sponsor_pick) & in_markets["Type"].isin(role_pick)]
+view = in_markets[
+    ((in_markets["Market"] != "gb") | in_markets["Sponsor"].isin(sponsor_pick))
+    & in_markets["Type"].isin(role_pick)
+    & in_markets["Level"].isin(level_pick)
+]
 if town_pick:
     view = view[view["Town"].isin(town_pick)]
 view = market_filters(view, needs_visa=choices.needs_visa)
@@ -160,6 +185,13 @@ def _status(job_id: int) -> str:
 
 count, pick_columns = st.columns([3, 1], vertical_alignment="bottom")
 count.metric("Jobs matching your filters", f"{len(view):,} / {len(in_markets):,}")
+if len(market_pick) > 1:  # and each country's share
+    count.caption(
+        "  ·  ".join(
+            f"{MARKETS[m]} {(view['Market'] == m).sum():,} / {(in_markets['Market'] == m).sum():,}"
+            for m in market_pick
+        )
+    )
 with pick_columns.popover("Columns", icon=":material/view_column:", width="stretch"):
     default = DEFAULT_COLUMNS + (["Country"] if len(market_pick) > 1 else [])
     shown_columns = st.multiselect(
@@ -189,6 +221,7 @@ else:
             ],
             "Sponsor": rows["Sponsor"].map(SPONSOR_LABELS).where(rows["Market"] == "gb", ""),
             "Posted": rows["Posted"],
+            "Level": rows["Level"].map(LEVELS),
             "Type": rows["Type"].map(ROLE_GROUPS),
             "Notes": rows["Market notes"].map(notes_text),
             "Source": rows["Source"],
@@ -270,9 +303,3 @@ if picked is not None:
                 st.rerun()
         else:
             mark.caption("Sign in to keep track of the jobs you apply to.")
-
-if not signed_in():
-    st.info(
-        "**Sign in free** to get these jobs ranked for you, a tailored CV and cover letter for "
-        "each in a minute, and a tracker for everything you apply to."
-    )

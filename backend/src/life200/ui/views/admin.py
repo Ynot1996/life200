@@ -7,7 +7,7 @@ import streamlit as st
 from life200.db.session import get_engine
 from life200.services.ai_costs import usage_table
 from life200.services.site_status import site_status
-from life200.ui.common import session
+from life200.ui.common import session, stop_page
 
 REPO = "https://github.com/Ynot1996/life200"
 LINKS = {
@@ -28,7 +28,7 @@ LINKS = {
 
 if not st.session_state.get("is_admin"):
     st.error("Admins only.")
-    st.stop()
+    stop_page()
 
 
 def _ago(when: datetime | None) -> str:
