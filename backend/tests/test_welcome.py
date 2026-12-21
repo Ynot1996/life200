@@ -10,7 +10,7 @@ from streamlit.testing.v1 import AppTest
 
 import life200
 from life200.services.jobs_view import COLUMNS
-from life200.services.roles import job_level, role_group
+from life200.services.roles import FIELDS, ROLE_GROUPS, job_level, role_group
 from life200.ui import common
 from life200.ui.choices import Choices, from_query
 
@@ -133,43 +133,68 @@ def _shown(at: AppTest) -> list[str]:
     return list(at.dataframe[0].value["Company"])
 
 
+def _tap(at: AppTest, *keys: str) -> None:
+    for key in keys:
+        at.button(key=key).click().run()
+
+
+def _question(at: AppTest) -> str:
+    return str(at.header[0].value)
+
+
 def test_first_visit_shows_the_welcome_step(page: AppTest) -> None:
-    assert page.title[0].value == "Welcome to Life200"
+    assert _question(page) == "Where do you want to work?"
+    assert page.button(key="w_next").disabled  # until a country is picked
     assert not page.dataframe
 
 
 def test_skip_shows_everything(page: AppTest) -> None:
-    page.button(key="FormSubmitter:welcome-Skip, show me everything").click().run()
+    _tap(page, "w_skip")
     assert sorted(_shown(page)) == [f"Company {n}" for n in range(1, 6)]
     assert page.query_params == {"all": "1"}
 
 
 def test_choices_filter_the_list(page: AppTest) -> None:
-    page.radio[0].set_value("yes")
-    page.button_group[0].set_value(["gb"])
-    page.button_group[1].set_value(["software"])
-    page.button_group[2].set_value(["junior"])
-    page.button(key="FormSubmitter:welcome-Show my jobs").click().run()
+    _tap(page, "w_markets_gb", "w_next")
+    assert _question(page) == "Do you need UK visa sponsorship?"
+    _tap(page, "w_visa_yes", "w_next", "w_fields_tech")
+    page.button_group[0].set_value(["software"]).run()
+    _tap(page, "w_next", "w_levels_intern", "w_done")  # untap intern, leaving junior
     # UK, sponsors only, software only, junior only (not the internship).
     assert _shown(page) == ["Company 1"]
     assert page.metric[0].value == "1 / 4"  # matching / all jobs in the chosen countries
-    assert page.query_params["l"] == "junior"
+    assert page.query_params == {"m": "gb", "visa": "yes", "r": "software", "l": "junior"}
+
+
+def test_going_back_keeps_the_subtopics(page: AppTest) -> None:
+    _tap(page, "w_markets_sg", "w_next", "w_fields_tech")
+    page.button_group[0].set_value(["data", "qa"]).run()
+    _tap(page, "w_next", "w_back")
+    assert page.button_group[0].value == ["data", "qa"]
+    _tap(page, "w_next", "w_done")
+    assert page.query_params["r"] == "data,qa"
 
 
 def test_uk_sponsor_filter_leaves_other_countries_alone(page: AppTest) -> None:
-    page.radio[0].set_value("yes")
-    page.button_group[0].set_value(["gb", "sg"])
-    page.button(key="FormSubmitter:welcome-Show my jobs").click().run()
+    _tap(page, "w_markets_gb", "w_markets_sg", "w_next", "w_visa_yes", "w_next", "w_next", "w_done")
     # Company 2 is UK and not a sponsor; Company 4 is in Singapore, where it does not apply.
     assert sorted(_shown(page)) == ["Company 1", "Company 3", "Company 4", "Company 5"]
     # Two countries: each one's count is shown under the total.
     assert any("🇸🇬 Singapore 1 / 1" in c.value for c in page.caption)
 
 
-def test_sponsor_filter_hidden_without_the_uk(page: AppTest) -> None:
-    page.button_group[0].set_value(["sg"])
-    page.button(key="FormSubmitter:welcome-Show my jobs").click().run()
+def test_no_visa_question_or_sponsor_filter_without_the_uk(page: AppTest) -> None:
+    _tap(page, "w_markets_sg", "w_next")
+    assert _question(page) == "What kind of work?"
+    _tap(page, "w_next", "w_done")
     assert not [m for m in page.multiselect if m.label == "UK visa sponsor"]
+    # Not asked about a visa, so jobs closed to foreigners start hidden.
+    assert next(c for c in page.checkbox if c.label == "Hide citizens/PR-only jobs").value
+
+
+def test_fields_cover_every_job_type_once() -> None:
+    inside = [role for _, _, roles in FIELDS.values() for role in roles]
+    assert sorted([*inside, "other"]) == sorted(ROLE_GROUPS)
 
 
 def test_long_lists_come_in_pages(monkeypatch: pytest.MonkeyPatch) -> None:
