@@ -30,6 +30,7 @@ from life200.ui.common import (
     stop_page,
     user_id,
 )
+from life200.ui.welcome import welcome
 
 PAGE_SIZE = 20
 ROW_HEIGHT = 35
@@ -58,7 +59,7 @@ STATUS_STYLE = {
 
 choices = welcome_step.current()
 if choices is None:
-    welcome_step.welcome()
+    welcome()
     stop_page()
 
 df = junior_jobs()
@@ -133,7 +134,7 @@ view = in_markets[
 ]
 if town_pick:
     view = view[view["Town"].isin(town_pick)]
-view = market_filters(view, needs_visa=choices.needs_visa)
+view = market_filters(view, needs_visa=choices.hides_closed_jobs)
 cutoff = datetime.now(UTC) - timedelta(days=days)
 view = view[view["Posted"].isna() | (view["Posted"] >= cutoff)]
 if query:
@@ -200,7 +201,10 @@ with pick_columns.popover("Columns", icon=":material/view_column:", width="stret
 shown_columns = [c for c in COLUMNS if c in shown_columns] or ["Title"]
 
 if view.empty:
-    st.info("No jobs match these filters. Try more countries, job types or days.")
+    st.info(
+        "No jobs match these filters. Try more countries, job types or days, or turn off a "
+        "country rule at the bottom of the sidebar."
+    )
 else:
     table = pd.DataFrame(
         {

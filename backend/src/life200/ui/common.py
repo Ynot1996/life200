@@ -55,8 +55,19 @@ REPO = "https://github.com/Ynot1996/life200"
 
 
 def support_line() -> None:
-    """The last line of the sidebar on every page."""
-    st.sidebar.caption(f"Like Life200? Support it with a [⭐ on GitHub]({REPO}).")
+    """The last line of the sidebar on every page, pinned to the bottom left."""
+    st.html(
+        "<style>[data-testid='stSidebarContent'] {display: flex; flex-direction: column;}"
+        "[data-testid='stSidebarUserContent'] {flex: 1; display: flex; flex-direction: column;"
+        " padding-bottom: 1rem;}"
+        "[data-testid='stSidebarUserContent'] > div {flex: 1; display: flex;"
+        " flex-direction: column;}"
+        "[data-testid='stSidebarUserContent'] > div > [data-testid='stVerticalBlock'] {flex: 1;}"
+        "[data-testid='stLayoutWrapper']:has(> .st-key-support) {margin-top: auto;}</style>"
+    )
+    st.sidebar.container(key="support").caption(
+        f"Like Life200? Support it with a [⭐ on GitHub]({REPO})."
+    )
 
 
 def stop_page() -> NoReturn:

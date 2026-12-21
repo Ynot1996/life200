@@ -26,6 +26,22 @@ ROLE_GROUPS = {  # in the order visitors see them
     "other": "Other",
 }
 
+# Broad fields for the welcome step: icon, name, and the job types inside.
+FIELDS: dict[str, tuple[str, str, list[str]]] = {
+    "tech": (
+        ":material/code:",
+        "Technology",
+        ["software", "data", "support", "security", "qa"],
+    ),
+    "business": (
+        ":material/trending_up:",
+        "Business and finance",
+        ["finance", "business", "sales"],
+    ),
+    "science": (":material/science:", "Engineering and science", ["engineering", "health"]),
+    "people": (":material/groups:", "Marketing, HR and legal", ["marketing", "people"]),
+}
+
 _CLEAR = [
     ("security", r"cyber|security|\bsoc\b|penetration|pen ?test|ethical hack|red team"),
     (

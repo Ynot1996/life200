@@ -13,7 +13,7 @@ from life200.ui.common import MARKETS
 
 KEY = "choices"
 FILTER_KEYS = ("f_markets", "f_sponsor", "f_roles", "f_towns", "f_levels")
-VISA = {"yes": "Yes, I need a visa sponsor", "no": "No, I can already work there"}
+VISA = {"yes", "no"}  # needs UK visa sponsorship?
 
 
 @dataclass(frozen=True)
@@ -26,6 +26,15 @@ class Choices:
     @property
     def needs_visa(self) -> bool:
         return self.visa == "yes"
+
+    @property
+    def hides_closed_jobs(self) -> bool:
+        """Start with the Singapore and Japan rules on (no citizens-only jobs and so on).
+
+        The visa question is only about the UK, so picking a country is enough. Someone who
+        skipped asked to see everything.
+        """
+        return self.needs_visa or bool(self.markets)
 
     def markets_or_all(self) -> list[str]:
         return list(self.markets) or list(MARKETS)
@@ -86,53 +95,3 @@ def save(choices: Choices) -> None:
         st.session_state.pop(key, None)
     st.query_params.clear()
     st.query_params.update(choices.as_query() or {"all": "1"})
-
-
-def welcome() -> None:
-    """Four quick questions, or skip. Calls st.rerun() once the visitor answers."""
-    before = st.session_state.get(KEY) or Choices()
-    st.title("Welcome to Life200")
-    st.markdown(
-        "Intern, junior and graduate jobs for international applicants. Four quick questions "
-        "so we show you the right jobs first. You can change them any time in the sidebar."
-    )
-    with st.form("welcome", border=False):
-        markets = st.pills(
-            "**1. Where do you want to work?** Pick one or more.",
-            list(MARKETS),
-            selection_mode="multi",
-            default=list(before.markets),
-            format_func=MARKETS.__getitem__,
-        )
-        visa = st.radio(
-            "**2. Do you need a visa to work there?**",
-            list(VISA),
-            index=list(VISA).index(before.visa) if before.visa else None,
-            format_func=VISA.__getitem__,
-            help="If yes, we hide UK employers that cannot sponsor a visa and jobs elsewhere "
-            "that are for citizens only or pay too little for a work pass.",
-        )
-        roles = st.pills(
-            "**3. What kind of job?** Pick one or more.",
-            [r for r in ROLE_GROUPS if r != "other"],
-            selection_mode="multi",
-            default=[r for r in before.roles if r != "other"],
-            format_func=ROLE_GROUPS.__getitem__,
-        )
-        levels = st.pills(
-            "**4. What level?** Pick one or both.",
-            list(LEVELS),
-            selection_mode="multi",
-            default=list(before.levels) or list(LEVELS),
-            format_func=LEVELS.__getitem__,
-            help="More levels (mid-level, senior) are coming.",
-        )
-        show, skip = st.columns([1, 3], vertical_alignment="center")
-        if show.form_submit_button("Show my jobs", type="primary"):
-            # Both levels picked is the same as no preference.
-            chosen_levels = () if set(levels) == set(LEVELS) else tuple(levels)
-            save(Choices(tuple(markets), visa, tuple(roles), chosen_levels))
-            st.rerun()
-        if skip.form_submit_button("Skip, show me everything", type="tertiary"):
-            save(Choices())
-            st.rerun()
