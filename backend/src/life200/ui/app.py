@@ -141,13 +141,13 @@ if signed_in:
 else:
     pages = [find_jobs, st.Page(sign_in_page, title="Sign in", icon=":material/login:")]
 
-with st.sidebar:
-    if signed_in:
+if signed_in:
+    with st.sidebar:
         st.caption(f"Signed in as {st.session_state['email']}")
         if st.button("Sign out"):
             sign_out()
-    else:
-        st.caption("Searching is free. Sign in to save your profile and apply faster.")
-    st.caption(f"Like Life200? Support it with a [⭐ on GitHub]({REPO}).")
 
-st.navigation(pages).run()
+try:
+    st.navigation(pages).run()
+finally:  # also when a page stops early, so the line is always at the bottom of the sidebar
+    st.sidebar.caption(f"Like Life200? Support it with a [⭐ on GitHub]({REPO}).")

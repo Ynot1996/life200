@@ -60,6 +60,11 @@ if choices is None:
 
 df = junior_jobs()
 st.title("Junior and intern jobs")
+if not signed_in():
+    st.info(
+        "**Sign in free** to get these jobs ranked for you, a tailored CV and cover letter for "
+        "each in a minute, and a tracker for everything you apply to."
+    )
 if df.empty:
     st.info("No jobs yet. Run `make refresh` in the project folder, then reload.")
     st.stop()
@@ -270,9 +275,3 @@ if picked is not None:
                 st.rerun()
         else:
             mark.caption("Sign in to keep track of the jobs you apply to.")
-
-if not signed_in():
-    st.info(
-        "**Sign in free** to get these jobs ranked for you, a tailored CV and cover letter for "
-        "each in a minute, and a tracker for everything you apply to."
-    )
