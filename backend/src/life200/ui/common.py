@@ -59,6 +59,9 @@ def google_configured() -> bool:
 
 
 REPO = "https://github.com/Ynot1996/life200"
+# Counts visits for the developer's portfolio: no cookies, no names, no stored addresses. It only
+# takes visits from the live site, so nothing is counted while developing.
+VISITS = "https://portfolio-cms-eosin-sigma.vercel.app/api/visits/script.js"
 
 
 def support_line() -> None:
@@ -71,6 +74,11 @@ def support_line() -> None:
         " flex-direction: column;}"
         "[data-testid='stSidebarUserContent'] > div > [data-testid='stVerticalBlock'] {flex: 1;}"
         "[data-testid='stLayoutWrapper']:has(> .st-key-support) {margin-top: auto;}</style>"
+    )
+    st.sidebar.container(key="visits").html(
+        "<style>[data-testid='stLayoutWrapper']:has(> .st-key-visits) {position: absolute;}</style>"
+        f'<script defer src="{VISITS}"></script>',
+        unsafe_allow_javascript=True,
     )
     st.sidebar.container(key="support").caption(
         f"Like Life200? Support it with a [⭐ on GitHub]({REPO})."
